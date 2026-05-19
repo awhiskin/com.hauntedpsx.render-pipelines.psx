@@ -239,6 +239,11 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
         }
 
 #if UNITY_6000_0_OR_NEWER
+        protected override void Render(ScriptableRenderContext context, Camera[] cameras)
+        {
+            Render(context, new List<Camera>(cameras));
+        }
+
         protected override void Render(ScriptableRenderContext context, List<Camera> cameras)
 #else
         protected override void Render(ScriptableRenderContext context, Camera[] cameras)
