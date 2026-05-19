@@ -339,6 +339,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                     CommandBufferPool.Release(cmd);
 
                     DrawMainOpaque(context, camera, ref cullingResults);
+                    DrawDecals(context, camera, rasterizationDepthStencilRT, rasterizationWidth, rasterizationHeight);
                     DrawMainTransparent(context, camera, ref cullingResults);
 
                     cmd = CommandBufferPool.Get(PSXStringConstants.s_CommandBufferRenderPreUIOverlayStr);
@@ -1680,6 +1681,69 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
         static void DrawMainTransparent(ScriptableRenderContext context, Camera camera, ref CullingResults cullingResults)
         {
             DrawTransparent(context, camera, PSXRenderQueue.k_RenderQueue_MainTransparent, ref cullingResults);
+        }
+
+        static void DrawDecals(ScriptableRenderContext context, Camera camera, RTHandle rasterizationDepthStencilRT, int rasterizationWidth, int rasterizationHeight)
+        {
+            if (rasterizationDepthStencilRT == null) return;
+
+            var decals = PSXDecalSystem.decals;
+            if (decals.Count == 0) return;
+
+            var cmd = CommandBufferPool.Get(PSXStringConstants.s_CommandBufferRenderDecalsStr);
+            using (new ProfilingScope(cmd, PSXProfilingSamplers.s_DrawDecals))
+            {
+                int depthCopyID = Shader.PropertyToID("_PSXDecalDepthCopyTemp");
+                RenderTextureDescriptor depthCopyDesc = new RenderTextureDescriptor(rasterizationWidth, rasterizationHeight, GraphicsFormat.R32_SFloat, 0);
+                depthCopyDesc.sRGB = false;
+                cmd.GetTemporaryRT(depthCopyID, depthCopyDesc, FilterMode.Point);
+
+                if (SystemInfo.copyTextureSupport.HasFlag(CopyTextureSupport.DifferentTypes))
+                {
+                    cmd.CopyTexture(rasterizationDepthStencilRT.rt, 0, 0, depthCopyID, 0, 0);
+                }
+                else
+                {
+                    cmd.ReleaseTemporaryRT(depthCopyID);
+                    CommandBufferPool.Release(cmd);
+                    return;
+                }
+
+                cmd.SetGlobalTexture(PSXShaderIDs._PSXDecalDepthTexture, depthCopyID);
+                cmd.SetGlobalVector(PSXShaderIDs._PSXDecalDepthTextureSize, new Vector4(rasterizationWidth, rasterizationHeight, 1.0f / rasterizationWidth, 1.0f / rasterizationHeight));
+
+                Plane[] frustumPlanes = GeometryUtility.CalculateFrustumPlanes(camera);
+
+                for (int i = 0; i < decals.Count; i++)
+                {
+                    var decal = decals[i];
+                    if (decal == null || decal.material == null || decal.cubeMesh == null) continue;
+                    if (!decal.gameObject.activeInHierarchy) continue;
+
+                    Bounds worldBounds = TransformBounds(decal.transform, decal.cubeMesh.bounds);
+                    if (!GeometryUtility.TestPlanesAABB(frustumPlanes, worldBounds)) continue;
+
+                    decal.SetupPropertyBlock();
+                    cmd.DrawMesh(decal.cubeMesh, decal.transform.localToWorldMatrix, decal.material, 0, 0, decal.GetPropertyBlock());
+                }
+
+                cmd.ReleaseTemporaryRT(depthCopyID);
+            }
+            context.ExecuteCommandBuffer(cmd);
+            CommandBufferPool.Release(cmd);
+        }
+
+        static Bounds TransformBounds(Transform transform, Bounds localBounds)
+        {
+            Vector3 center = transform.TransformPoint(localBounds.center);
+            Vector3 extents = localBounds.extents;
+            Matrix4x4 m = transform.localToWorldMatrix;
+            Vector3 worldExtents = new Vector3(
+                Mathf.Abs(m[0, 0]) * extents.x + Mathf.Abs(m[0, 1]) * extents.y + Mathf.Abs(m[0, 2]) * extents.z,
+                Mathf.Abs(m[1, 0]) * extents.x + Mathf.Abs(m[1, 1]) * extents.y + Mathf.Abs(m[1, 2]) * extents.z,
+                Mathf.Abs(m[2, 0]) * extents.x + Mathf.Abs(m[2, 1]) * extents.y + Mathf.Abs(m[2, 2]) * extents.z
+            );
+            return new Bounds(center, worldExtents * 2f);
         }
 
         static void DrawUIOverlayOpaque(ScriptableRenderContext context, Camera camera, ref CullingResults cullingResults)
