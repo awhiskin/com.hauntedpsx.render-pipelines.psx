@@ -15,6 +15,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
         public static readonly string s_CommandBufferRenderPreMainStr = "PSXRenderPipeline.RenderPreMain";
         public static readonly string s_CommandBufferRenderPreUIOverlayStr = "PSXRenderPipeline.RenderPreUIOverlay";
         public static readonly string s_CommandBufferRenderPostProcessStr = "PSXRenderPipeline.PostProcessing";
+        public static readonly string s_CommandBufferRenderDecalsStr = "PSXRenderPipeline.RenderDecals";
     }
 
     internal static class PSXProfilingSamplers
@@ -56,6 +57,9 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
         public static ProfilingSampler s_DrawAccumulationMotionBlurPostUIOverlay = new ProfilingSampler(s_DrawAccumulationMotionBlurPostUIOverlayStr);
         public static ProfilingSampler s_DrawAccumulationMotionBlurFinalBlit = new ProfilingSampler(s_DrawAccumulationMotionBlurFinalBlitStr);
         public static ProfilingSampler s_PushTerrainGrassParameters = new ProfilingSampler(s_PushTerrainGrassParametersStr);
+
+        public static readonly string s_DrawDecalsStr = "Draw Decals";
+        public static ProfilingSampler s_DrawDecals = new ProfilingSampler(s_DrawDecalsStr);
     }
 
     internal static class PSXShaderPassNames
@@ -67,6 +71,9 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
         // ShaderPass name
         public static readonly ShaderTagId s_PSXLit = new ShaderTagId(s_PSXLitStr);
         public static readonly ShaderTagId s_SRPDefaultUnlit = new ShaderTagId(s_SRPDefaultUnlitStr);
+
+        public static readonly string s_PSXDecalStr = "PSXDecal";
+        public static readonly ShaderTagId s_PSXDecal = new ShaderTagId(s_PSXDecalStr);
     }
 
     internal static class PSXShaderKeywords
@@ -239,5 +246,14 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
         public static readonly int _AccumulationMotionBlurParameters = Shader.PropertyToID("_AccumulationMotionBlurParameters");
         public static readonly int _CopyColorSourceRT = Shader.PropertyToID("_CopyColorSourceRT");
         public static readonly int _CopyColorSourceRTSize = Shader.PropertyToID("_CopyColorSourceRTSize");
+
+        // Decals
+        public static readonly int _PSXDecalDepthTexture = Shader.PropertyToID("_PSXDecalDepthTexture");
+        public static readonly int _PSXDecalDepthTextureSize = Shader.PropertyToID("_PSXDecalDepthTextureSize");
+        public static readonly int _PSXDecalWorldToDecal = Shader.PropertyToID("_PSXDecalWorldToDecal");
+        public static readonly int _PSXDecalTexture = Shader.PropertyToID("_PSXDecalTexture");
+        public static readonly int _PSXDecalColor = Shader.PropertyToID("_PSXDecalColor");
+        public static readonly int _PSXDecalNormalFadeAngle = Shader.PropertyToID("_PSXDecalNormalFadeAngle");
+        public static readonly int _PSXDecalAlphaCutoff = Shader.PropertyToID("_PSXDecalAlphaCutoff");
     }
 }
