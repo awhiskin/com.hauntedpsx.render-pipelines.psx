@@ -250,10 +250,14 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
         // Decals
         public static readonly int _PSXDecalDepthTexture = Shader.PropertyToID("_PSXDecalDepthTexture");
         public static readonly int _PSXDecalDepthTextureSize = Shader.PropertyToID("_PSXDecalDepthTextureSize");
+        public static readonly int _PSXDecalInvVP = Shader.PropertyToID("_PSXDecalInvVP");
         public static readonly int _PSXDecalWorldToDecal = Shader.PropertyToID("_PSXDecalWorldToDecal");
         public static readonly int _PSXDecalTexture = Shader.PropertyToID("_PSXDecalTexture");
         public static readonly int _PSXDecalColor = Shader.PropertyToID("_PSXDecalColor");
         public static readonly int _PSXDecalNormalFadeAngle = Shader.PropertyToID("_PSXDecalNormalFadeAngle");
         public static readonly int _PSXDecalAlphaCutoff = Shader.PropertyToID("_PSXDecalAlphaCutoff");
+        public static readonly int _PSXDecalEdgeFadeWidth = Shader.PropertyToID("_PSXDecalEdgeFadeWidth");
+        public static readonly int _PSXDecalOpacity = Shader.PropertyToID("_PSXDecalOpacity");
+        public static readonly int _PSXDecalAlphaRemap = Shader.PropertyToID("_PSXDecalAlphaRemap");
     }
 }

@@ -1720,7 +1720,15 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                 cmd.SetGlobalTexture(PSXShaderIDs._PSXDecalDepthTexture, depthCopyID);
                 cmd.SetGlobalVector(PSXShaderIDs._PSXDecalDepthTextureSize, new Vector4(depthWidth, depthHeight, 1.0f / depthWidth, 1.0f / depthHeight));
 
+                Matrix4x4 viewMatrix = camera.worldToCameraMatrix;
+                Matrix4x4 projMatrix = GL.GetGPUProjectionMatrix(camera.projectionMatrix, true);
+                Matrix4x4 vpMatrix = projMatrix * viewMatrix;
+                Matrix4x4 invVP = vpMatrix.inverse;
+                cmd.SetGlobalMatrix(PSXShaderIDs._PSXDecalInvVP, invVP);
+
                 Plane[] frustumPlanes = GeometryUtility.CalculateFrustumPlanes(camera);
+
+                Vector3 cameraPos = camera.transform.position;
 
                 for (int i = 0; i < decals.Count; i++)
                 {
@@ -1728,11 +1736,22 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                     if (decal == null || decal.material == null || decal.cubeMesh == null) continue;
                     if (!decal.gameObject.activeInHierarchy) continue;
 
-                    Bounds worldBounds = TransformBounds(decal.transform, decal.cubeMesh.bounds);
+                    float distance = Vector3.Distance(cameraPos, decal.transform.position);
+                    if (distance > decal.drawDistance) continue;
+
+                    Matrix4x4 drawMatrix = decal.GetDrawMatrix();
+                    Bounds worldBounds = TransformBounds(drawMatrix, decal.cubeMesh.bounds);
                     if (!GeometryUtility.TestPlanesAABB(frustumPlanes, worldBounds)) continue;
 
-                    decal.SetupPropertyBlock();
-                    cmd.DrawMesh(decal.cubeMesh, decal.transform.localToWorldMatrix, decal.material, 0, 0, decal.GetPropertyBlock());
+                    float distanceFade = 1f;
+                    float fadeStart = decal.drawDistance * decal.startFade;
+                    if (distance > fadeStart && decal.drawDistance > fadeStart)
+                    {
+                        distanceFade = 1f - (distance - fadeStart) / (decal.drawDistance - fadeStart);
+                    }
+
+                    decal.SetupPropertyBlock(distanceFade);
+                    cmd.DrawMesh(decal.cubeMesh, drawMatrix, decal.material, 0, 0, decal.GetPropertyBlock());
                 }
 
                 cmd.ReleaseTemporaryRT(depthCopyID);
@@ -1743,9 +1762,13 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
 
         static Bounds TransformBounds(Transform transform, Bounds localBounds)
         {
-            Vector3 center = transform.TransformPoint(localBounds.center);
+            return TransformBounds(transform.localToWorldMatrix, localBounds);
+        }
+
+        static Bounds TransformBounds(Matrix4x4 m, Bounds localBounds)
+        {
+            Vector3 center = m.MultiplyPoint3x4(localBounds.center);
             Vector3 extents = localBounds.extents;
-            Matrix4x4 m = transform.localToWorldMatrix;
             Vector3 worldExtents = new Vector3(
                 Mathf.Abs(m[0, 0]) * extents.x + Mathf.Abs(m[0, 1]) * extents.y + Mathf.Abs(m[0, 2]) * extents.z,
                 Mathf.Abs(m[1, 0]) * extents.x + Mathf.Abs(m[1, 1]) * extents.y + Mathf.Abs(m[1, 2]) * extents.z,

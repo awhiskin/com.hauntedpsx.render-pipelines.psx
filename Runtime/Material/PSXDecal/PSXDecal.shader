@@ -6,6 +6,8 @@ Shader "PSX/PSXDecal"
         _PSXDecalColor("Decal Color", Color) = (1,1,1,1)
         _PSXDecalNormalFadeAngle("Normal Fade Angle", Range(0, 1)) = 0.3
         _PSXDecalAlphaCutoff("Alpha Cutoff", Range(0, 1)) = 0.01
+        [HideInInspector] _SrcBlend("Src Blend", Float) = 5
+        [HideInInspector] _DstBlend("Dst Blend", Float) = 10
     }
     SubShader
     {
@@ -19,7 +21,7 @@ Shader "PSX/PSXDecal"
             Cull Front
             ZWrite Off
             ZTest Always
-            Blend SrcAlpha OneMinusSrcAlpha
+            Blend [_SrcBlend] [_DstBlend]
 
             HLSLPROGRAM
             #pragma prefer_hlslcc gles
@@ -27,6 +29,8 @@ Shader "PSX/PSXDecal"
             #pragma target 3.0
 
             #pragma multi_compile_instancing
+            #pragma multi_compile_local _ _DECAL_MULTIPLY
+            #pragma multi_compile_local _ _DECAL_DITHER
 
             #pragma vertex DecalPassVertex
             #pragma fragment DecalPassFragment
