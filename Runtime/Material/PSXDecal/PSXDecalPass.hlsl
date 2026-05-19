@@ -24,7 +24,6 @@ struct Attributes
 struct Varyings
 {
     float4 positionCS : SV_POSITION;
-    float4 screenPos : TEXCOORD0;
     UNITY_VERTEX_INPUT_INSTANCE_ID
 };
 
@@ -38,13 +37,6 @@ Varyings DecalPassVertex(Attributes v)
     float3 positionWS = TransformObjectToWorld(v.vertex.xyz);
     o.positionCS = TransformWorldToHClip(positionWS);
 
-    // Screen position: xy = clip * 0.5 + 0.5 (scaled by w for perspective-correct interpolation)
-    o.screenPos.xy = (o.positionCS.xy + o.positionCS.w) * 0.5;
-    #if UNITY_UV_STARTS_AT_TOP
-        o.screenPos.y = o.positionCS.w - o.screenPos.y;
-    #endif
-    o.screenPos.zw = o.positionCS.zw;
-
     return o;
 }
 
@@ -52,13 +44,17 @@ half4 DecalPassFragment(Varyings i) : SV_Target
 {
     UNITY_SETUP_INSTANCE_ID(i);
 
-    float2 screenUV = i.screenPos.xy / i.screenPos.w;
-
-    screenUV = clamp(screenUV, _RasterizationRTScaledClampBoundsUV.xy, _RasterizationRTScaledClampBoundsUV.zw);
+    // SV_POSITION.xy gives pixel coordinates, convert to UV
+    float2 screenUV = i.positionCS.xy * _ScreenSizeRasterizationRTScaled.zw;
 
     float rawDepth = SAMPLE_TEXTURE2D(_PSXDecalDepthTexture, sampler_PSXDecalDepthTexture, screenUV).r;
 
+    // Reconstruct world position from depth
     float2 ndc = screenUV * 2.0 - 1.0;
+
+    #if UNITY_UV_STARTS_AT_TOP
+        ndc.y = -ndc.y;
+    #endif
 
     float4 positionNDC = float4(ndc, rawDepth, 1.0);
 
