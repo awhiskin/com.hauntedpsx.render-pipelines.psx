@@ -344,7 +344,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                     CommandBufferPool.Release(cmd);
 
                     DrawMainOpaque(context, camera, ref cullingResults);
-                    DrawDecals(context, camera, rasterizationDepthStencilRT, rasterizationWidth, rasterizationHeight);
+                    DrawDecals(context, camera, rasterizationDepthStencilRT);
                     DrawMainTransparent(context, camera, ref cullingResults);
 
                     cmd = CommandBufferPool.Get(PSXStringConstants.s_CommandBufferRenderPreUIOverlayStr);
@@ -1688,18 +1688,21 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
             DrawTransparent(context, camera, PSXRenderQueue.k_RenderQueue_MainTransparent, ref cullingResults);
         }
 
-        static void DrawDecals(ScriptableRenderContext context, Camera camera, RTHandle rasterizationDepthStencilRT, int rasterizationWidth, int rasterizationHeight)
+        static void DrawDecals(ScriptableRenderContext context, Camera camera, RTHandle rasterizationDepthStencilRT)
         {
             if (rasterizationDepthStencilRT == null) return;
 
             var decals = PSXDecalSystem.decals;
             if (decals.Count == 0) return;
 
+            int depthWidth = rasterizationDepthStencilRT.rt.width;
+            int depthHeight = rasterizationDepthStencilRT.rt.height;
+
             var cmd = CommandBufferPool.Get(PSXStringConstants.s_CommandBufferRenderDecalsStr);
             using (new ProfilingScope(cmd, PSXProfilingSamplers.s_DrawDecals))
             {
                 int depthCopyID = Shader.PropertyToID("_PSXDecalDepthCopyTemp");
-                RenderTextureDescriptor depthCopyDesc = new RenderTextureDescriptor(rasterizationWidth, rasterizationHeight, GraphicsFormat.R32_SFloat, 0);
+                RenderTextureDescriptor depthCopyDesc = new RenderTextureDescriptor(depthWidth, depthHeight, GraphicsFormat.R32_SFloat, 0);
                 depthCopyDesc.sRGB = false;
                 cmd.GetTemporaryRT(depthCopyID, depthCopyDesc, FilterMode.Point);
 
@@ -1715,7 +1718,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                 }
 
                 cmd.SetGlobalTexture(PSXShaderIDs._PSXDecalDepthTexture, depthCopyID);
-                cmd.SetGlobalVector(PSXShaderIDs._PSXDecalDepthTextureSize, new Vector4(rasterizationWidth, rasterizationHeight, 1.0f / rasterizationWidth, 1.0f / rasterizationHeight));
+                cmd.SetGlobalVector(PSXShaderIDs._PSXDecalDepthTextureSize, new Vector4(depthWidth, depthHeight, 1.0f / depthWidth, 1.0f / depthHeight));
 
                 Plane[] frustumPlanes = GeometryUtility.CalculateFrustumPlanes(camera);
 
