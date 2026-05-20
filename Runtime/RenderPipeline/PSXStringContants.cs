@@ -258,7 +258,6 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
         public static readonly int _PSXDecalAlphaClippingScaleBiasMinMax = Shader.PropertyToID("_PSXDecalAlphaClippingScaleBiasMinMax");
         public static readonly int _PSXDecalEdgeFadeWidth = Shader.PropertyToID("_PSXDecalEdgeFadeWidth");
         public static readonly int _PSXDecalOpacity = Shader.PropertyToID("_PSXDecalOpacity");
-        public static readonly int _PSXDecalAlphaRemap = Shader.PropertyToID("_PSXDecalAlphaRemap");
 
         // Per-decal SH coefficients (sampled from light probes on CPU).
         public static readonly int unity_SHAr = Shader.PropertyToID("unity_SHAr");

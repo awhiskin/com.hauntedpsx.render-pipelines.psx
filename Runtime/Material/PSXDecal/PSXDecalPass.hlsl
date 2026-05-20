@@ -44,7 +44,6 @@ float _PSXDecalNormalFadeAngle;
 float4 _PSXDecalAlphaClippingScaleBiasMinMax;
 float _PSXDecalEdgeFadeWidth;
 float _PSXDecalOpacity;
-float _PSXDecalAlphaRemap;
 
 struct Attributes
 {
@@ -106,7 +105,6 @@ half4 DecalPassFragment(Varyings i) : SV_Target
     float2 decalUV = positionDS.xz + 0.5;
 
     float4 decalColor = SAMPLE_TEXTURE2D(_PSXDecalTexture, sampler_PSXDecalTexture, decalUV) * _PSXDecalColor;
-    decalColor.a = saturate(decalColor.a / _PSXDecalAlphaRemap);
     decalColor.a *= edgeFade;
 
     float3 ddxWS = ddx(positionWS);

@@ -64,10 +64,6 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
         [MinMaxSlider(0f, 1f)]
         public Vector2 alphaCutoffRange = new Vector2(0.5f, 0.5f);
 
-        [Tooltip("Alpha values at or above this become fully opaque. Lower to push semi-transparent areas toward solid.")]
-        [Range(0.01f, 1f)]
-        public float alphaRemap = 1f;
-
         [Tooltip("Use PSX-style dithered screendoor transparency instead of smooth alpha blending.")]
         public bool ditherTransparency;
 
@@ -251,7 +247,6 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
             m_PropertyBlock.SetVector(PSXShaderIDs._PSXDecalAlphaClippingScaleBiasMinMax, GetAlphaClippingScaleBiasMinMax());
             m_PropertyBlock.SetFloat(PSXShaderIDs._PSXDecalEdgeFadeWidth, edgeFadeWidth);
             m_PropertyBlock.SetFloat(PSXShaderIDs._PSXDecalOpacity, opacity * distanceFade);
-            m_PropertyBlock.SetFloat(PSXShaderIDs._PSXDecalAlphaRemap, alphaRemap);
 
             if (lit)
             {
