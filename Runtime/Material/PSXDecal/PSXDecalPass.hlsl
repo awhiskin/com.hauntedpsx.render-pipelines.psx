@@ -4,6 +4,33 @@
 #include "Packages/com.hauntedpsx.render-pipelines.psx/Runtime/ShaderLibrary/ShaderVariables.hlsl"
 #include "Packages/com.hauntedpsx.render-pipelines.psx/Runtime/ShaderLibrary/ShaderFunctions.hlsl"
 
+#ifdef _DECAL_LIT
+#include "Packages/com.hauntedpsx.render-pipelines.psx/Runtime/ShaderLibrary/DynamicLighting.hlsl"
+#include "Packages/com.hauntedpsx.render-pipelines.psx/Runtime/ShaderLibrary/BakedLighting.hlsl"
+
+// Decals are drawn via cmd.DrawMesh, which does not bind the per-renderer
+// unity_LightIndices / unity_LightData that EvaluateDynamicLighting() relies on.
+// Iterate the global light array directly instead.
+half3 EvaluateDecalDynamicLighting(float3 positionWS, half3 normalWS, half4 shadowMask)
+{
+    half3 outgoingRadiance = 0.0h;
+    uint lightsCount = (uint)(int)max(0.0, _AdditionalLightsCount.x);
+
+    for (uint lightIndex = 0u; lightIndex < lightsCount; ++lightIndex)
+    {
+        Light light = GetAdditionalPerObjectLight((int)lightIndex, positionWS, shadowMask);
+        half3 lightColor = light.color * light.distanceAttenuation;
+
+    #if defined(_BRDF_MODE_LAMBERT)
+        outgoingRadiance += LightingLambert(lightColor, light.direction, normalWS);
+    #elif defined(_BRDF_MODE_WRAPPED_LIGHTING)
+        outgoingRadiance += LightingWrappedLighting(lightColor, light.direction, normalWS);
+    #endif
+    }
+    return outgoingRadiance;
+}
+#endif
+
 TEXTURE2D(_PSXDecalDepthTexture);
 SAMPLER(sampler_PSXDecalDepthTexture);
 float4 _PSXDecalDepthTextureSize;
@@ -14,7 +41,7 @@ SAMPLER(sampler_PSXDecalTexture);
 float4 _PSXDecalColor;
 float4x4 _PSXDecalWorldToDecal;
 float _PSXDecalNormalFadeAngle;
-float _PSXDecalAlphaCutoff;
+float4 _PSXDecalAlphaClippingScaleBiasMinMax;
 float _PSXDecalEdgeFadeWidth;
 float _PSXDecalOpacity;
 float _PSXDecalAlphaRemap;
@@ -80,9 +107,7 @@ half4 DecalPassFragment(Varyings i) : SV_Target
 
     float4 decalColor = SAMPLE_TEXTURE2D(_PSXDecalTexture, sampler_PSXDecalTexture, decalUV) * _PSXDecalColor;
     decalColor.a = saturate(decalColor.a / _PSXDecalAlphaRemap);
-
     decalColor.a *= edgeFade;
-    clip(decalColor.a - _PSXDecalAlphaCutoff);
 
     float3 ddxWS = ddx(positionWS);
     float3 ddyWS = ddy(positionWS);
@@ -94,28 +119,43 @@ half4 DecalPassFragment(Varyings i) : SV_Target
     float angleFade = _PSXDecalNormalFadeAngle > 0.0 ? saturate(angleCos / _PSXDecalNormalFadeAngle) : 1.0;
     decalColor.a *= angleFade;
 
-#ifdef _DECAL_MULTIPLY
-    float3 multiplyColor = pow(max(decalColor.rgb, 0.0001), decalColor.a);
-    float finalAlpha = _PSXDecalOpacity * decalColor.a;
-#else
+    // Bake opacity into alpha so dither halftone and multiply intensity both respect it.
     decalColor.a *= _PSXDecalOpacity;
-    float finalAlpha = decalColor.a;
-#endif
 
-    clip(finalAlpha - 0.001);
-
-#ifdef _DECAL_DITHER
+    // Alpha clipping: soft band when dither enabled, hard threshold at midpoint when not.
+    // Matches PSXLit's _ALPHATEST_ON path with _AlphaClippingScaleBiasMinMax.
     float alphaClippingDither;
     float alphaForClipping;
-    ComputeAndFetchAlphaClippingParameters(alphaClippingDither, alphaForClipping, finalAlpha, i.positionCS.xy, 1.0, float4(1.0, 0.0, 0.0, 1.0));
-    clip(alphaForClipping > alphaClippingDither ? 1.0 : -1.0);
+#ifdef _DECAL_DITHER
+    ComputeAndFetchAlphaClippingParameters(alphaClippingDither, alphaForClipping, decalColor.a, i.positionCS.xy, 1.0, _PSXDecalAlphaClippingScaleBiasMinMax);
+#else
+    ComputeAndFetchAlphaClippingParameters(alphaClippingDither, alphaForClipping, decalColor.a, i.positionCS.xy, 0.0, _PSXDecalAlphaClippingScaleBiasMinMax);
 #endif
+    clip((alphaForClipping > alphaClippingDither) ? 1.0 : -1.0);
+
+    // For lighting, use the decal's own projection axis as a uniform surface normal
+    // instead of the per-pixel ddx/ddy reconstruction. This matches a flat PSXLit
+    // quad facing the projector and removes per-receiver-triangle faceting.
+    half3 lightingNormalWS = (half3)decalForward;
+
+    // Match PSXLit's color flow: do lighting math and the multiply alpha-modulate in linear space,
+    // then convert back to sRGB before the blend op (framebuffer is sRGB-stored in HPSXRP).
+    decalColor.rgb = SRGBToLinear(decalColor.rgb);
 
 #ifdef _DECAL_MULTIPLY
-    return half4(lerp(1.0, multiplyColor, _PSXDecalOpacity), 1.0);
-#else
-    return (half4)decalColor;
+    // Equivalent to PSXLit's _ALPHAMODULATE_ON: fade decal color toward white based on alpha.
+    decalColor.rgb = lerp(float3(1.0, 1.0, 1.0), decalColor.rgb, decalColor.a);
 #endif
+
+#ifdef _DECAL_LIT
+    half3 lighting = SampleSH(lightingNormalWS) * _BakedLightingMultiplier;
+    lighting += EvaluateDecalDynamicLighting(positionWS, lightingNormalWS, half4(1.0, 1.0, 1.0, 1.0)) * _DynamicLightingMultiplier;
+    decalColor.rgb *= lighting;
+#endif
+
+    decalColor.rgb = LinearToSRGB(decalColor.rgb);
+
+    return (half4)decalColor;
 }
 
 #endif

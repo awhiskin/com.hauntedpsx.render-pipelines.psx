@@ -255,9 +255,18 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
         public static readonly int _PSXDecalTexture = Shader.PropertyToID("_PSXDecalTexture");
         public static readonly int _PSXDecalColor = Shader.PropertyToID("_PSXDecalColor");
         public static readonly int _PSXDecalNormalFadeAngle = Shader.PropertyToID("_PSXDecalNormalFadeAngle");
-        public static readonly int _PSXDecalAlphaCutoff = Shader.PropertyToID("_PSXDecalAlphaCutoff");
+        public static readonly int _PSXDecalAlphaClippingScaleBiasMinMax = Shader.PropertyToID("_PSXDecalAlphaClippingScaleBiasMinMax");
         public static readonly int _PSXDecalEdgeFadeWidth = Shader.PropertyToID("_PSXDecalEdgeFadeWidth");
         public static readonly int _PSXDecalOpacity = Shader.PropertyToID("_PSXDecalOpacity");
         public static readonly int _PSXDecalAlphaRemap = Shader.PropertyToID("_PSXDecalAlphaRemap");
+
+        // Per-decal SH coefficients (sampled from light probes on CPU).
+        public static readonly int unity_SHAr = Shader.PropertyToID("unity_SHAr");
+        public static readonly int unity_SHAg = Shader.PropertyToID("unity_SHAg");
+        public static readonly int unity_SHAb = Shader.PropertyToID("unity_SHAb");
+        public static readonly int unity_SHBr = Shader.PropertyToID("unity_SHBr");
+        public static readonly int unity_SHBg = Shader.PropertyToID("unity_SHBg");
+        public static readonly int unity_SHBb = Shader.PropertyToID("unity_SHBb");
+        public static readonly int unity_SHC  = Shader.PropertyToID("unity_SHC");
     }
 }

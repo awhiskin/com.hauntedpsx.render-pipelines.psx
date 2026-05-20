@@ -13,6 +13,8 @@ Shader "PSX/PSXDecal"
     {
         Tags { "RenderType" = "PSXDecal" "Queue" = "Geometry+1" }
 
+        // PSXDecal pass: projects decal texture onto reconstructed world position from depth.
+        // Force-reimport tag: rev2
         Pass
         {
             Name "PSXDecal"
@@ -31,6 +33,8 @@ Shader "PSX/PSXDecal"
             #pragma multi_compile_instancing
             #pragma multi_compile_local _ _DECAL_MULTIPLY
             #pragma multi_compile_local _ _DECAL_DITHER
+            #pragma multi_compile_local _ _DECAL_LIT
+            #pragma shader_feature _BRDF_MODE_LAMBERT _BRDF_MODE_WRAPPED_LIGHTING
 
             #pragma vertex DecalPassVertex
             #pragma fragment DecalPassFragment

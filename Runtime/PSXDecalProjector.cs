@@ -10,6 +10,12 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
         Multiply
     }
 
+    public enum DecalBRDFMode
+    {
+        Lambert,
+        WrappedLighting
+    }
+
     [ExecuteAlways]
     [AddComponentMenu("HauntedPS1/PSX Decal Projector")]
     public class PSXDecalProjector : MonoBehaviour
@@ -18,6 +24,9 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
         static readonly int s_DstBlendID = Shader.PropertyToID("_DstBlend");
         const string k_MultiplyKeyword = "_DECAL_MULTIPLY";
         const string k_DitherKeyword = "_DECAL_DITHER";
+        const string k_LitKeyword = "_DECAL_LIT";
+        const string k_BRDFLambertKeyword = "_BRDF_MODE_LAMBERT";
+        const string k_BRDFWrappedKeyword = "_BRDF_MODE_WRAPPED_LIGHTING";
 
         [Header("Projection Volume")]
         [Min(0f)]
@@ -49,9 +58,8 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
         [Range(0f, 0.5f)]
         public float edgeFadeWidth = 0.1f;
 
-        [Tooltip("Pixels with alpha below this are discarded.")]
-        [Range(0f, 1f)]
-        public float alphaCutoff = 0.01f;
+        [Tooltip("Alpha clipping range. Pixels below x are discarded, pixels above y are fully visible. Pixels in between are dithered (when Dither Transparency is on) or hard-clipped at the midpoint (when off). Set x = y for a hard cutoff.")]
+        public Vector2 alphaCutoffRange = new Vector2(0.5f, 0.5f);
 
         [Tooltip("Alpha values at or above this become fully opaque. Lower to push semi-transparent areas toward solid.")]
         [Range(0.01f, 1f)]
@@ -59,6 +67,13 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
 
         [Tooltip("Use PSX-style dithered screendoor transparency instead of smooth alpha blending.")]
         public bool ditherTransparency;
+
+        [Header("Lighting")]
+        [Tooltip("Sample dynamic lights and baked light probes when shading the decal. When off, the decal is fully unlit.")]
+        public bool lit;
+
+        [Tooltip("BRDF used by the decal when lit. Match the receiving surfaces for consistency.")]
+        public DecalBRDFMode brdfMode = DecalBRDFMode.Lambert;
 
         [Header("Distance")]
         [Tooltip("Maximum distance from the camera at which the decal is rendered.")]
@@ -161,6 +176,54 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                 m_Material.EnableKeyword(k_DitherKeyword);
             else
                 m_Material.DisableKeyword(k_DitherKeyword);
+
+            if (lit)
+                m_Material.EnableKeyword(k_LitKeyword);
+            else
+                m_Material.DisableKeyword(k_LitKeyword);
+
+            if (brdfMode == DecalBRDFMode.WrappedLighting)
+            {
+                m_Material.EnableKeyword(k_BRDFWrappedKeyword);
+                m_Material.DisableKeyword(k_BRDFLambertKeyword);
+            }
+            else
+            {
+                m_Material.EnableKeyword(k_BRDFLambertKeyword);
+                m_Material.DisableKeyword(k_BRDFWrappedKeyword);
+            }
+        }
+
+        // Pack the alpha clipping range into the scale/bias/midpoint vector consumed by
+        // ComputeAndFetchAlphaClippingParameters. Matches PSXLit's _AlphaClippingScaleBiasMinMax format.
+        Vector4 GetAlphaClippingScaleBiasMinMax()
+        {
+            float min = Mathf.Min(alphaCutoffRange.x, alphaCutoffRange.y);
+            float max = Mathf.Max(alphaCutoffRange.x, alphaCutoffRange.y);
+            float range = Mathf.Max(0.0001f, max - min);
+            float scale = 1f / range;
+            float bias = -min * scale;
+            float midpoint = (min + max) * 0.5f;
+            return new Vector4(scale, bias, midpoint, 0f);
+        }
+
+        // Pack a SphericalHarmonicsL2 into Unity's 7-vector unity_SH* convention used by SampleSH9().
+        // Cosine convolution is pre-applied and the L2 z^2 term is folded into the L0 constant.
+        static void PackSHCoefficients(
+            SphericalHarmonicsL2 sh,
+            out Vector4 SHAr, out Vector4 SHAg, out Vector4 SHAb,
+            out Vector4 SHBr, out Vector4 SHBg, out Vector4 SHBb,
+            out Vector4 SHC)
+        {
+            SHAr = new Vector4(sh[0, 3], sh[0, 1], sh[0, 2], sh[0, 0] - sh[0, 6]);
+            SHAg = new Vector4(sh[1, 3], sh[1, 1], sh[1, 2], sh[1, 0] - sh[1, 6]);
+            SHAb = new Vector4(sh[2, 3], sh[2, 1], sh[2, 2], sh[2, 0] - sh[2, 6]);
+
+            SHBr = new Vector4(sh[0, 4], sh[0, 5], sh[0, 6] * 3.0f, sh[0, 7]);
+            SHBg = new Vector4(sh[1, 4], sh[1, 5], sh[1, 6] * 3.0f, sh[1, 7]);
+            SHBb = new Vector4(sh[2, 4], sh[2, 5], sh[2, 6] * 3.0f, sh[2, 7]);
+
+            SHC = new Vector4(sh[0, 8], sh[2, 8], sh[1, 8], 1.0f);
         }
 
         public void SetupPropertyBlock(float distanceFade)
@@ -172,10 +235,26 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
             m_PropertyBlock.SetTexture(PSXShaderIDs._PSXDecalTexture, decalTexture != null ? decalTexture : Texture2D.whiteTexture);
             m_PropertyBlock.SetColor(PSXShaderIDs._PSXDecalColor, color);
             m_PropertyBlock.SetFloat(PSXShaderIDs._PSXDecalNormalFadeAngle, angleFade);
-            m_PropertyBlock.SetFloat(PSXShaderIDs._PSXDecalAlphaCutoff, alphaCutoff);
+            m_PropertyBlock.SetVector(PSXShaderIDs._PSXDecalAlphaClippingScaleBiasMinMax, GetAlphaClippingScaleBiasMinMax());
             m_PropertyBlock.SetFloat(PSXShaderIDs._PSXDecalEdgeFadeWidth, edgeFadeWidth);
             m_PropertyBlock.SetFloat(PSXShaderIDs._PSXDecalOpacity, opacity * distanceFade);
             m_PropertyBlock.SetFloat(PSXShaderIDs._PSXDecalAlphaRemap, alphaRemap);
+
+            if (lit)
+            {
+                LightProbes.GetInterpolatedProbe(transform.position, null, out SphericalHarmonicsL2 sh);
+                PackSHCoefficients(sh,
+                    out Vector4 SHAr, out Vector4 SHAg, out Vector4 SHAb,
+                    out Vector4 SHBr, out Vector4 SHBg, out Vector4 SHBb,
+                    out Vector4 SHC);
+                m_PropertyBlock.SetVector(PSXShaderIDs.unity_SHAr, SHAr);
+                m_PropertyBlock.SetVector(PSXShaderIDs.unity_SHAg, SHAg);
+                m_PropertyBlock.SetVector(PSXShaderIDs.unity_SHAb, SHAb);
+                m_PropertyBlock.SetVector(PSXShaderIDs.unity_SHBr, SHBr);
+                m_PropertyBlock.SetVector(PSXShaderIDs.unity_SHBg, SHBg);
+                m_PropertyBlock.SetVector(PSXShaderIDs.unity_SHBb, SHBb);
+                m_PropertyBlock.SetVector(PSXShaderIDs.unity_SHC,  SHC);
+            }
         }
 
         public MaterialPropertyBlock GetPropertyBlock()
