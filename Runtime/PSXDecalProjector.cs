@@ -58,7 +58,8 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
         [Range(0f, 0.5f)]
         public float edgeFadeWidth = 0.1f;
 
-        [Tooltip("Alpha clipping range. Pixels below x are discarded, pixels above y are fully visible. Pixels in between are dithered (when Dither Transparency is on) or hard-clipped at the midpoint (when off). Set x = y for a hard cutoff.")]
+        [Tooltip("Alpha clipping range. Pixels below the min are discarded, pixels above the max are fully visible. Pixels in between are dithered (when Dither Transparency is on) or hard-clipped at the midpoint (when off). Set min = max for a hard cutoff.")]
+        [MinMaxSlider(0f, 1f)]
         public Vector2 alphaCutoffRange = new Vector2(0.5f, 0.5f);
 
         [Tooltip("Alpha values at or above this become fully opaque. Lower to push semi-transparent areas toward solid.")]
