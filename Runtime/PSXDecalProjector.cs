@@ -7,7 +7,8 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
     {
         Blend,
         Additive,
-        Multiply
+        Multiply,
+        Subtractive
     }
 
     public enum DecalBRDFMode
@@ -22,6 +23,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
     {
         static readonly int s_SrcBlendID = Shader.PropertyToID("_SrcBlend");
         static readonly int s_DstBlendID = Shader.PropertyToID("_DstBlend");
+        static readonly int s_BlendOpID = Shader.PropertyToID("_BlendOp");
         const string k_MultiplyKeyword = "_DECAL_MULTIPLY";
         const string k_DitherKeyword = "_DECAL_DITHER";
         const string k_LitKeyword = "_DECAL_LIT";
@@ -157,16 +159,26 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
             switch (blendMode)
             {
                 case DecalBlendMode.Additive:
+                    m_Material.SetFloat(s_BlendOpID, (float)BlendOp.Add);
                     m_Material.SetFloat(s_SrcBlendID, (float)BlendMode.SrcAlpha);
                     m_Material.SetFloat(s_DstBlendID, (float)BlendMode.One);
                     m_Material.DisableKeyword(k_MultiplyKeyword);
                     break;
                 case DecalBlendMode.Multiply:
+                    m_Material.SetFloat(s_BlendOpID, (float)BlendOp.Add);
                     m_Material.SetFloat(s_SrcBlendID, (float)BlendMode.DstColor);
                     m_Material.SetFloat(s_DstBlendID, (float)BlendMode.Zero);
                     m_Material.EnableKeyword(k_MultiplyKeyword);
                     break;
+                case DecalBlendMode.Subtractive:
+                    // Matches PSXLit's Subtractive: result = dst - src.rgb * src.a
+                    m_Material.SetFloat(s_BlendOpID, (float)BlendOp.ReverseSubtract);
+                    m_Material.SetFloat(s_SrcBlendID, (float)BlendMode.SrcAlpha);
+                    m_Material.SetFloat(s_DstBlendID, (float)BlendMode.One);
+                    m_Material.DisableKeyword(k_MultiplyKeyword);
+                    break;
                 default:
+                    m_Material.SetFloat(s_BlendOpID, (float)BlendOp.Add);
                     m_Material.SetFloat(s_SrcBlendID, (float)BlendMode.SrcAlpha);
                     m_Material.SetFloat(s_DstBlendID, (float)BlendMode.OneMinusSrcAlpha);
                     m_Material.DisableKeyword(k_MultiplyKeyword);

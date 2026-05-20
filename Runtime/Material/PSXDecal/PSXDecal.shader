@@ -8,6 +8,7 @@ Shader "PSX/PSXDecal"
         _PSXDecalAlphaCutoff("Alpha Cutoff", Range(0, 1)) = 0.01
         [HideInInspector] _SrcBlend("Src Blend", Float) = 5
         [HideInInspector] _DstBlend("Dst Blend", Float) = 10
+        [HideInInspector] _BlendOp("Blend Op", Float) = 0
     }
     SubShader
     {
@@ -23,6 +24,7 @@ Shader "PSX/PSXDecal"
             Cull Front
             ZWrite Off
             ZTest Always
+            BlendOp [_BlendOp]
             Blend [_SrcBlend] [_DstBlend]
 
             HLSLPROGRAM
