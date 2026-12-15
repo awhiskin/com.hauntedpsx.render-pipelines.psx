@@ -343,8 +343,14 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                     context.ExecuteCommandBuffer(cmd);
                     CommandBufferPool.Release(cmd);
 
-                    DrawMainOpaque(context, camera, ref cullingResults);
+                    // Layers the decals ignore are drawn after them: they aren't in the depth the decals project onto yet,
+                    // so a decal lands on whatever is behind them and they then draw over it.
+                    int decalIgnoreLayers = m_Asset.decalIgnoreLayers.value & camera.cullingMask;
+                    bool splitForDecals = decalIgnoreLayers != 0 && PSXDecalSystem.decals.Count > 0;
+                    DrawMainOpaque(context, camera, ref cullingResults, splitForDecals ? camera.cullingMask & ~decalIgnoreLayers : camera.cullingMask);
                     DrawDecals(context, camera, rasterizationDepthStencilRT);
+                    if (splitForDecals)
+                        DrawMainOpaque(context, camera, ref cullingResults, decalIgnoreLayers);
                     DrawMainTransparent(context, camera, ref cullingResults);
 
                     cmd = CommandBufferPool.Get(PSXStringConstants.s_CommandBufferRenderPreUIOverlayStr);
@@ -1678,9 +1684,9 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
             DrawTransparent(context, camera, PSXRenderQueue.k_RenderQueue_BackgroundTransparent, ref cullingResults);
         }
 
-        static void DrawMainOpaque(ScriptableRenderContext context, Camera camera, ref CullingResults cullingResults)
+        static void DrawMainOpaque(ScriptableRenderContext context, Camera camera, ref CullingResults cullingResults, int layerMask)
         {
-            DrawOpaque(context, camera, PSXRenderQueue.k_RenderQueue_MainAllOpaque, ref cullingResults);
+            DrawOpaque(context, camera, PSXRenderQueue.k_RenderQueue_MainAllOpaque, ref cullingResults, layerMask);
         }
 
         static void DrawMainTransparent(ScriptableRenderContext context, Camera camera, ref CullingResults cullingResults)
@@ -1789,6 +1795,11 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
 
         static void DrawOpaque(ScriptableRenderContext context, Camera camera, RenderQueueRange range, ref CullingResults cullingResults)
         {
+            DrawOpaque(context, camera, range, ref cullingResults, camera.cullingMask);
+        }
+
+        static void DrawOpaque(ScriptableRenderContext context, Camera camera, RenderQueueRange range, ref CullingResults cullingResults, int layerMask)
+        {
             // If the depth buffer is disabled, trigger back to front rendering, instead of QuantizedFrontToBack rendering.
             // Note there are additional criteria flags that we always care about, such as SortingLayer, RenderQueue, etc, which are outlined here:
             // https://docs.unity3d.com/ScriptReference/Rendering.SortingCriteria.CommonOpaque.html
@@ -1800,7 +1811,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
 #if UNITY_6000_0_OR_NEWER
             var rendererListDesc = new RendererListDesc(PSXShaderPassNames.s_PSXLit, cullingResults, camera)
             {
-                layerMask = camera.cullingMask, // Respect the culling mask specified on the camera so that users can selectively omit specific layers from rendering to this camera.
+                layerMask = layerMask, // Respect the culling mask specified on the camera so that users can selectively omit specific layers from rendering to this camera.
                 sortingCriteria = criteria,
                 excludeObjectMotionVectors = false,
                 rendererConfiguration = ComputePerObjectDataFromLightingVolume(camera),
@@ -1829,7 +1840,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
             var filteringSettings = new FilteringSettings()
             {
                 renderQueueRange = range,
-                layerMask = camera.cullingMask, // Respect the culling mask specified on the camera so that users can selectively omit specific layers from rendering to this camera.
+                layerMask = layerMask, // Respect the culling mask specified on the camera so that users can selectively omit specific layers from rendering to this camera.
                 renderingLayerMask = UInt32.MaxValue, // Everything
                 excludeMotionVectorObjects = false
             };

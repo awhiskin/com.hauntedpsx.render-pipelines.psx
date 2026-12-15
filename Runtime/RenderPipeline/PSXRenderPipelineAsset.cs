@@ -95,6 +95,9 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
 
         [SerializeField]
         public PSXRenderPipelineResources renderPipelineResources;
+
+        [Tooltip("Decals (PSX Decal Projector) don't project onto these layers. They're drawn after the decals instead, so a decal lands on the surface behind them.")]
+        public LayerMask decalIgnoreLayers = 0;
         
         // TODO: Currently the SRP Batcher is forced off due to a D3D11 swap chain crash in HPSXRP.
         // Expose this option to users once the SRP Batcher stabilizes / once the engine is fixed.
