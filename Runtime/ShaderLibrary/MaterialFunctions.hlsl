@@ -323,6 +323,9 @@ float3 EvaluateLightingPerVertex(float3 objectPositionWS, float3 positionWS, flo
 
         lighting *= _BakedLightingMultiplier;
 #endif
+#if defined(PSX_LIT_INPUT) && defined(_LIGHTING_BAKED_ON) && !defined(LIGHTMAP_ON)
+        lighting = lerp(lighting, _VertexProbeLighting.rgb * _BakedLightingMultiplier, _VertexProbeParams.x);
+#endif
 
 #if defined(_VERTEX_COLOR_MODE_LIGHTING)
         lighting += SRGBToLinear(vertexColor.rgb) * _VertexColorLightingMultiplier;
@@ -397,6 +400,9 @@ float3 EvaluateLightingPerPixel(float3 positionWS, float3 normalWS, float3 verte
     #endif
 
         lighting *= _BakedLightingMultiplier;
+#endif
+#if defined(PSX_LIT_INPUT) && defined(_LIGHTING_BAKED_ON) && !defined(LIGHTMAP_ON)
+        lighting = lerp(lighting, _VertexProbeLighting.rgb * _BakedLightingMultiplier, _VertexProbeParams.x);
 #endif
 
 #if defined(_VERTEX_COLOR_MODE_LIGHTING) || defined(_VERTEX_COLOR_MODE_SPLIT_COLOR_AND_LIGHTING)

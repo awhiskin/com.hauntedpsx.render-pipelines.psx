@@ -2,6 +2,8 @@
 {
     Properties
     {
+        [HideInInspector] _VertexProbeLighting("Ambient RGB and sun visibility", Vector) = (0,0,0,1)
+        [HideInInspector] _VertexProbeParams("Probe blend and sun key", Vector) = (0,0,0,0)
         _MainTex("MainTex", 2D) = "white" {}
         _MainColor("MainColor", Color) = (1,1,1,1)
         _EmissionTexture("EmissionTexture", 2D) = "white" {}

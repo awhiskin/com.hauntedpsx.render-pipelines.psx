@@ -103,7 +103,7 @@ Light GetAdditionalPerObjectLight(int perObjectLightIndex, float3 positionWS, ha
     half3 color = _AdditionalLightsColor[perObjectLightIndex].rgb;
     half4 distanceAndSpotAttenuation = _AdditionalLightsAttenuation[perObjectLightIndex];
     half4 spotDirection = _AdditionalLightsSpotDir[perObjectLightIndex];
-    half4 occlusionProbeChannels = _AdditionalLightOcclusionProbeChannel[perObjectLightIndex];
+    float4 occlusionProbeChannels = _AdditionalLightOcclusionProbeChannel[perObjectLightIndex];
 // #endif
 
     // Directional lights store direction in lightPosition.xyz and have .w set to 0.0.
@@ -116,7 +116,12 @@ Light GetAdditionalPerObjectLight(int perObjectLightIndex, float3 positionWS, ha
 
     if (attenuation > 1e-3h)
     {
-        attenuation *= AdditionalLightShadow(shadowMask, occlusionProbeChannels);
+        half visibility = AdditionalLightShadow(shadowMask, occlusionProbeChannels);
+#if defined(PSX_LIT_INPUT) && defined(_LIGHTING_BAKED_ON) && !defined(LIGHTMAP_ON)
+        if (lightPositionWS.w == 0 && all(occlusionProbeChannels.zw == _VertexProbeParams.yz))
+            visibility = lerp(visibility, _VertexProbeLighting.a, _VertexProbeParams.x);
+#endif
+        attenuation *= visibility;
     }
     
     Light light;

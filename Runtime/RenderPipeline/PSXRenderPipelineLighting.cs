@@ -178,6 +178,13 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
             return additionalLightsCount;
         }
 
+        // Two exact 16-bit words so a renderer can select its sun even with multiple loaded scenes.
+        public static Vector2 ProbeLightKey(Light light)
+        {
+            int key = light.GetHashCode();
+            return new Vector2(key & 0xffff, (int)((uint)key >> 16));
+        }
+
         void InitializeLightConstants(NativeArray<VisibleLight> lights, int lightIndex, out Vector4 lightPos, out Vector4 lightColor, out Vector4 lightAttenuation, out Vector4 lightSpotDir, out Vector4 lightOcclusionProbeChannel)
         {
             lightPos = k_DefaultLightPosition;
@@ -268,6 +275,12 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
             // Set the occlusion probe channel.
             int occlusionProbeChannel = light != null ? light.bakingOutput.occlusionMaskChannel : -1;
 
+            if (lightData.lightType == LightType.Directional && light != null)
+            {
+                var key = ProbeLightKey(light);
+                lightOcclusionProbeChannel.z = key.x;
+                lightOcclusionProbeChannel.w = key.y;
+            }
             lightOcclusionProbeChannel.x = occlusionProbeChannel;
             lightOcclusionProbeChannel.y = occlusionProbeChannel == -1 ? 1f : light.shadowStrength;
 
