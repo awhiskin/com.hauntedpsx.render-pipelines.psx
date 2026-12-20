@@ -294,11 +294,15 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                 // Disable shadow casters completely as we currently do not support dynamic light sources.
                 cullingParameters.cullingOptions &= ~CullingOptions.ShadowCasters;
 
-                if (!ComputeDynamicLightingIsEnabled(camera))
-                {
-                    // Disable lighting completely as we currently do not support dynamic light sources.
+                var fog = VolumeManager.instance.stack.GetComponent<FogVolume>();
+                if (!fog) fog = FogVolume.@default;
+                bool fogEnabled = fog.isEnabled.value && CoreUtils.IsSceneViewFogEnabled(camera);
+                bool needsSun = fogEnabled && (fog.directionalWeight.value > 0f || fog.sunGlare.value > 0f);
+                // Automatic sun selection needs visible lights even in an unlit volume.
+                if (needsSun && !RenderSettings.sun)
+                    cullingParameters.cullingOptions |= CullingOptions.NeedsLighting;
+                else if (!ComputeDynamicLightingIsEnabled(camera))
                     cullingParameters.cullingOptions &= ~CullingOptions.NeedsLighting;
-                }
 
                 // Disable stereo rendering as we currently do not support it.
                 cullingParameters.cullingOptions &= ~CullingOptions.Stereo;
@@ -322,7 +326,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                     PushGlobalRasterizationParameters(camera, cmd, rasterizationRT, rasterizationWidth, rasterizationHeight, hdrIsSupported);
                     PushQualityOverrideParameters(camera, cmd, isPSXQualityEnabled);
                     PushPrecisionParameters(camera, cmd, m_Asset);
-                    PushFogParameters(camera, cmd, cullingResults);
+                    PushFogParameters(cmd, fog, fogEnabled, needsSun ? FogSunDirection(cullingResults) : Vector3.zero);
                     PushLightingParameters(camera, cmd);
                     PushTonemapperParameters(camera, cmd);
                     PushDynamicLightingParameters(camera, cmd, ref cullingResults);
@@ -809,13 +813,10 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
             return direction.normalized;
         }
 
-        static void PushFogParameters(Camera camera, CommandBuffer cmd, CullingResults culling)
+        static void PushFogParameters(CommandBuffer cmd, FogVolume volumeSettings, bool isFogEnabled, Vector3 sun)
         {
             using (new ProfilingScope(cmd, PSXProfilingSamplers.s_PushFogParameters))
             {
-                var volumeSettings = VolumeManager.instance.stack.GetComponent<FogVolume>();
-                if (!volumeSettings) volumeSettings = FogVolume.@default;
-
                 Vector4 fogDistanceScaleBias = new Vector4(
                     1.0f / (volumeSettings.distanceMax.value - volumeSettings.distanceMin.value), 
                     -volumeSettings.distanceMin.value / (volumeSettings.distanceMax.value - volumeSettings.distanceMin.value),
@@ -827,11 +828,8 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                     ? (1.0f - Mathf.Min(0.999f, volumeSettings.fogFalloffCurve.value)) // shoulder increases as value increases from [0, 1]
                     : (1.0f / (1.0f + Mathf.Max(-0.999f, volumeSettings.fogFalloffCurve.value))); // toe increases as value decreases from [0, -1]
 
-                // Respect the Scene View fog enable / disable toggle.
-                bool isFogEnabled = volumeSettings.isEnabled.value && CoreUtils.IsSceneViewFogEnabled(camera);
                 float weight = volumeSettings.directionalWeight.value;
                 float glare = volumeSettings.sunGlare.value;
-                Vector3 sun = isFogEnabled && (weight > 0f || glare > 0f) ? FogSunDirection(culling) : Vector3.zero;
                 Color tint = volumeSettings.sunColor.value;
                 // Reset both strengths on cameras without a sun.
                 cmd.SetGlobalVector(PSXShaderIDs._FogSun, new Vector4(sun.x, sun.y, sun.z, sun == Vector3.zero ? 0f : weight));

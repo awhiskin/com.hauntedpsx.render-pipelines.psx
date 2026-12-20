@@ -8,16 +8,41 @@
 #include "Packages/com.hauntedpsx.render-pipelines.psx/Runtime/ShaderLibrary/MaterialFunctions.hlsl"
 
 
-float SampleDiffuseDetail(float2 uv)
+bool DiffuseDetailEnabled()
 {
-    return SAMPLE_TEXTURE2D(_DetailTex, sampler_DetailTex, TRANSFORM_TEX(uv, _DetailTex)).r;
+    return _DetailMapping >= 0.5 && _DetailContrast > 0.0;
 }
 
-float DiffuseDetailMultiplier(float2 uv, float3 positionWS, float3 normalWS)
+float2 MeshDetailUV(float2 uv)
 {
-    // Uniform material branches keep disabled materials free of detail fetches
-    // without multiplying PSXLit's shader variants.
-    UNITY_BRANCH if (_DetailMapping < 0.5)
+    // Wrap in detail tiles. Scaling an already wrapped pan jumps by a
+    // fractional tile whenever non-integer tiling crosses a base UV period.
+    float4 pan = _UVAnimationParameters;
+    if (_UVAnimationMode == PSX_UV_ANIMATION_MODE_PAN_LINEAR)
+        pan.xy *= _DetailTex_ST.xy;
+    else if (_UVAnimationMode == PSX_UV_ANIMATION_MODE_PAN_SIN)
+        pan.zw *= _DetailTex_ST.xy; // Keep the sine frequency unchanged.
+
+    return ApplyUVAnimationVertex(TRANSFORM_TEX(uv, _DetailTex), _UVAnimationMode,
+                                  _UVAnimationParametersFrameLimit, pan);
+}
+
+float SampleWorldDetail(float2 uv, float2 dx, float2 dy)
+{
+    return SAMPLE_TEXTURE2D_GRAD(_DetailTex, sampler_DetailTex, TRANSFORM_TEX(uv, _DetailTex),
+                                 dx * _DetailTex_ST.xy, dy * _DetailTex_ST.xy).r;
+}
+
+float DiffuseDetailMultiplier(float2 meshUV, float3 positionWS, float3 normalWS, float3 dx, float3 dy)
+{
+    UNITY_BRANCH if (!DiffuseDetailEnabled())
+        return 1.0;
+
+    float start = max(0.0, _DetailFadeStart);
+    float endDistance = max(start + 0.001, _DetailFadeEnd);
+    float3 delta = positionWS - _WorldSpaceCameraPos;
+    float distanceSq = dot(delta, delta);
+    UNITY_BRANCH if (distanceSq >= endDistance * endDistance)
         return 1.0;
 
     float grey;
@@ -26,16 +51,14 @@ float DiffuseDetailMultiplier(float2 uv, float3 positionWS, float3 normalWS)
         float3 weights = normalWS * normalWS;
         weights *= weights;
         weights /= max(dot(weights, float3(1, 1, 1)), 1e-5);
-        grey = dot(weights, float3(SampleDiffuseDetail(positionWS.zy),
-                                   SampleDiffuseDetail(positionWS.xz),
-                                   SampleDiffuseDetail(positionWS.xy)));
+        grey = dot(weights, float3(SampleWorldDetail(positionWS.zy, dx.zy, dy.zy),
+                                   SampleWorldDetail(positionWS.xz, dx.xz, dy.xz),
+                                   SampleWorldDetail(positionWS.xy, dx.xy, dy.xy)));
     }
     else
-        grey = SampleDiffuseDetail(uv);
+        grey = SAMPLE_TEXTURE2D_GRAD(_DetailTex, sampler_DetailTex, meshUV, dx.xy, dy.xy).r;
 
-    float start = max(0.0, _DetailFadeStart);
-    float fade = smoothstep(start, max(start + 0.001, _DetailFadeEnd),
-                            distance(positionWS, _WorldSpaceCameraPos));
+    float fade = smoothstep(start, endDistance, sqrt(distanceSq));
     return 1.0 + (2.0 * grey - 1.0) * saturate(_DetailContrast) * (1.0 - fade);
 }
 
@@ -54,7 +77,7 @@ struct Attributes
 struct Varyings
 {
     float4 vertex : SV_POSITION;
-    float2 uv : TEXCOORD0;
+    float4 uv : TEXCOORD0; // xy: base, zw: independently tiled mesh detail
     float3 positionVS : TEXCOORD1;
     float3 positionWS : TEXCOORD2;
     float3 normalWS : TEXCOORD3;
@@ -97,9 +120,11 @@ Varyings LitPassVertex(Attributes v)
     ApplyPrecisionColorOverride(precisionColor, precisionColorInverse, _PrecisionColor.rgb, _PrecisionColorInverse.rgb, precisionColorIndexNormalized, precisionChromaBit, _PrecisionColorOverrideMode, _PrecisionColorOverrideParameters);
 
     o.vertex = ApplyRasterPrecision(positionWS, positionVS, o.vertex, _DrawDistanceOverrideMode, _DrawDistanceOverride);
-    o.uv = uv;
+    o.uv.xy = uv;
     o.color = EvaluateVertexColorPerVertex(v.color);
     if (_PSXDecalPass == PSX_DECAL_DEPTH) return o;
+    UNITY_BRANCH if (DiffuseDetailEnabled() && _DetailMapping <= 1.5)
+        o.uv.zw = MeshDetailUV(v.uv);
     o.positionVS = positionVS;
     o.positionWS = positionWS;
     o.lightmapUV = _UseSceneLightmap > 0.5f ? v.lightmapUV : v.lightmapUV.xy * unity_LightmapST.xy + unity_LightmapST.zw;
@@ -124,7 +149,7 @@ half4 LitPassFragment(Varyings i, FRONT_FACE_TYPE cullFace : FRONT_FACE_SEMANTIC
     float3 normalWS = normalize(i.normalWS);
     normalWS = EvaluateNormalDoubleSidedPerPixel(normalWS, cullFace);
 
-    float2 uv = i.uv;
+    float2 uv = i.uv.xy;
     float2 uvColor = TRANSFORM_TEX(uv, _MainTex);
 
     float4 texelSizeLod;
@@ -135,6 +160,16 @@ half4 LitPassFragment(Varyings i, FRONT_FACE_TYPE cullFace : FRONT_FACE_SEMANTIC
     float4 color = _MainColor * SampleTextureWithFilterMode(TEXTURE2D_ARGS(_MainTex, sampler_MainTex), uvColor, texelSizeLod, lod);
 
     color = ApplyVertexColorPerPixelColor(color, i.color, _VertexColorBlendMode);
+
+    // Derivatives need the full quad before alpha clipping and distance rejection.
+    // Mesh UVs already include tiling. World projections scale each axis below.
+    float3 detailDx = 0.0, detailDy = 0.0;
+    UNITY_BRANCH if (DiffuseDetailEnabled() && _PSXDecalPass != PSX_DECAL_DEPTH)
+    {
+        float3 coord = _DetailMapping > 1.5 ? i.positionWS : float3(i.uv.zw, 0.0);
+        detailDx = ddx(coord);
+        detailDy = ddy(coord);
+    }
 
 #if _ALPHATEST_ON
     // Perform alpha cutoff transparency (i.e: discard pixels in the holes of a chain link fence texture, or in the negative space of a leaf texture).
@@ -171,7 +206,7 @@ half4 LitPassFragment(Varyings i, FRONT_FACE_TYPE cullFace : FRONT_FACE_SEMANTIC
     return float4(_ObjectId, _PassValue, 1.0, 1.0);
 #endif
 
-    color.rgb *= DiffuseDetailMultiplier(uv, i.positionWS, normalWS);
+    color.rgb *= DiffuseDetailMultiplier(i.uv.zw, i.positionWS, normalWS, detailDx, detailDy);
 
     if (!_IsPSXQualityEnabled)
     {
@@ -227,19 +262,33 @@ half4 LitPassFragment(Varyings i, FRONT_FACE_TYPE cullFace : FRONT_FACE_SEMANTIC
 #endif
 
 #if defined(_REFLECTION_ON) || (defined(_SPECULAR_ON) && defined(_LIGHTING_DYNAMIC_ON))
-    float2 glossMask = SAMPLE_TEXTURE2D(_GlossMask, sampler_GlossMask, uvColor).rg;
-    float3 V = normalize(i.positionWS - _WorldSpaceCameraPos);
+    // Keep texture derivatives in uniform control flow. Skip the shared fetch
+    // when neither effect can contribute, including specular-only scene bakes.
+    float highlightStrength = 0.0f;
+    float reflectionStrength = 0.0f;
+#if defined(_SPECULAR_ON) && defined(_LIGHTING_DYNAMIC_ON)
+    if (_LightingIsEnabled > 0.5f && _UseSceneLightmap <= 0.5f)
+        highlightStrength = _DynamicLightingMultiplier * _SpecularStrength;
+#endif
+#if defined(_REFLECTION_ON)
+    reflectionStrength = _ReflectionStrength;
+#endif
+    float2 glossMask = 0.0f;
+    UNITY_BRANCH if (highlightStrength > 0.0f || reflectionStrength > 0.0f)
+        glossMask = SAMPLE_TEXTURE2D(_GlossMask, sampler_GlossMask, uvColor).rg;
+
+    // Orthographic incident rays are parallel to camera forward (view -Z).
+    float3 V = UNITY_MATRIX_P._m33 == 1.0f
+        ? -UNITY_MATRIX_V[2].xyz
+        : normalize(i.positionWS - _WorldSpaceCameraPos);
     float3 R = reflect(V, normalWS);
 #endif
 
 #if defined(_SPECULAR_ON) && defined(_LIGHTING_DYNAMIC_ON)
     // Phong highlights stay per pixel even when diffuse is Gouraud shaded.
-    if (_LightingIsEnabled > 0.5f && _UseSceneLightmap <= 0.5f)
+    UNITY_BRANCH if (highlightStrength * glossMask.r > 0.0f)
     {
-        half4 shadowMask = 1.0h;
-    #if defined(LIGHTMAP_SHADOW_MASK)
-        shadowMask = SampleShadowMask(i.lightmapUV);
-    #endif
+        half4 shadowMask = SampleShadowMask(i.lightmapUV);
         float3 highlights = 0.0f;
         uint lightCount = GetAdditionalLightsCount();
         for (uint index = 0u; index < lightCount; ++index)
@@ -248,42 +297,47 @@ half4 LitPassFragment(Varyings i, FRONT_FACE_TYPE cullFace : FRONT_FACE_SEMANTIC
             float lobe = pow(saturate(dot(R, light.direction)), _SpecularPower);
             highlights += light.color * light.distanceAttenuation * saturate(dot(normalWS, light.direction)) * lobe;
         }
-        highlights *= SRGBToLinear(_SpecularColor.rgb) * (_DynamicLightingMultiplier * _SpecularStrength * glossMask.r);
+        highlights *= SRGBToLinear(_SpecularColor.rgb) * (highlightStrength * glossMask.r);
         color.rgb += ApplyAlphaBlendTransformToEmission(highlights, color.a);
     }
 #endif
 
 #if defined(_REFLECTION_ON)
-    float3 reflection = _ReflectionColor.rgb * SAMPLE_TEXTURE2D(_ReflectionTexture, sampler_ReflectionTexture, uvColor).rgb;
-    reflection = ApplyPrecisionColorToColorSRGB(float4(reflection, 0.0f), precisionColor, precisionColorInverse).rgb;
-    reflection = SRGBToLinear(reflection);
-    reflection = ApplyAlphaBlendTransformToEmission(reflection, color.a);
-
-    float reflectionWeight = saturate(glossMask.g * _ReflectionStrength);
-    float3 reflectionDirection = EvaluateReflectionDirectionMode(_ReflectionDirectionMode, R, normalWS, V);
-    float4 reflectionCubemap = SAMPLE_TEXTURECUBE(_ReflectionCubemap, sampler_ReflectionCubemap, reflectionDirection);
-    reflectionCubemap.rgb *= reflectionCubemap.a;
-    reflectionCubemap.rgb = ApplyPrecisionColorToColorSRGB(float4(reflectionCubemap.rgb, 0.0f), precisionColor, precisionColorInverse).rgb;
-    // TODO: Convert reflectionCubemap from SRGB to linear space, but only if an LDR texture was supplied...
-    // reflectionCubemap = SRGBToLinear(reflectionCubemap);
-    reflection *= reflectionCubemap.rgb;
-
-    if (_ReflectionBlendMode == 0)
+    UNITY_BRANCH if (reflectionStrength > 0.0f)
     {
-        // Additive
-        color.rgb += reflection * reflectionWeight;
-    }
-    else if (_ReflectionBlendMode == 1)
-    {
-        // Subtractive
-        color.rgb = max(0.0f, color.rgb - reflection * reflectionWeight);
-    }
-    else if (_ReflectionBlendMode == 2)
-    {
-        // Multiply
-        color.rgb *= lerp(1.0f, reflection, reflectionWeight);
-    }
+        float3 reflection = _ReflectionColor.rgb * SAMPLE_TEXTURE2D(_ReflectionTexture, sampler_ReflectionTexture, uvColor).rgb;
+        reflection = ApplyPrecisionColorToColorSRGB(float4(reflection, 0.0f), precisionColor, precisionColorInverse).rgb;
+        reflection = SRGBToLinear(reflection);
 
+        float reflectionWeight = saturate(glossMask.g * reflectionStrength);
+        float3 reflectionDirection = EvaluateReflectionDirectionMode(_ReflectionDirectionMode, R, normalWS, V);
+        float4 reflectionCubemap = SAMPLE_TEXTURECUBE(_ReflectionCubemap, sampler_ReflectionCubemap, reflectionDirection);
+        reflectionCubemap.rgb *= reflectionCubemap.a;
+        reflectionCubemap.rgb = ApplyPrecisionColorToColorSRGB(float4(reflectionCubemap.rgb, 0.0f), precisionColor, precisionColorInverse).rgb;
+        // TODO: Convert reflectionCubemap from SRGB to linear space, but only if an LDR texture was supplied...
+        // reflectionCubemap = SRGBToLinear(reflectionCubemap);
+        reflection *= reflectionCubemap.rgb;
+
+        if (_ReflectionBlendMode == 0)
+        {
+            // Additive
+            color.rgb += ApplyAlphaBlendTransformToEmission(reflection, color.a) * reflectionWeight;
+        }
+        else if (_ReflectionBlendMode == 1)
+        {
+            // Subtractive
+            color.rgb = max(0.0f, color.rgb - ApplyAlphaBlendTransformToEmission(reflection, color.a) * reflectionWeight);
+        }
+        else if (_ReflectionBlendMode == 2)
+        {
+            // Premultiplied colour already carries coverage. For a modulating
+            // surface, fade the multiplier toward neutral white at zero alpha.
+#if defined(_ALPHAMODULATE_ON)
+            reflectionWeight *= color.a;
+#endif
+            color.rgb *= lerp(1.0f, reflection, reflectionWeight);
+        }
+    }
 #endif
 
     color.rgb = ApplyDecals(color.rgb, positionSS);

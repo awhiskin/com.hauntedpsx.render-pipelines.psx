@@ -226,21 +226,35 @@ half3 LightingWrappedLighting(half3 lightColor, half3 lightDir, half3 normal)
 
 half3 EvaluateDynamicLighting(float3 positionWS, half3 normalWS, half4 shadowMask, bool localOnly)
 {
-	half3 outgoingRadiance = 0.0h;
-	uint lightsCount = GetAdditionalLightsCount();
+    half3 outgoingRadiance = 0.0h;
+    uint budget = GetAdditionalLightsCount();
+    uint lightsCount = budget;
+    if (localOnly)
+    {
+        // Search beyond skipped sun and mixed entries, within Unity's supplied indices.
+#if defined(SHADER_API_GLES)
+        const uint capacity = 4u;
+#else
+        const uint capacity = 8u;
+#endif
+        lightsCount = min(capacity, (uint)max(0.0, unity_LightData.y));
+        budget = min(budget, (uint)_AdditionalLightsCount.y);
+    }
 
 #if (SHADER_TARGET >= 30)
-    for (uint lightIndex = (uint)0u; lightIndex < lightsCount; ++lightIndex)
+    for (uint lightIndex = (uint)0u; lightIndex < lightsCount && budget > 0u; ++lightIndex)
     {
 #else
     for (uint lightIndex = (uint)0u; lightIndex < (uint)8u; ++lightIndex)
     {
-        if (lightIndex < lightsCount)
+        if (lightIndex < lightsCount && budget > 0u)
 #endif
         {
             int index = GetPerObjectLightIndex(lightIndex);
             if (localOnly && (_AdditionalLightsPosition[index].w == 0 || _AdditionalLightOcclusionProbeChannel[index].z == 0))
                 continue;
+            if (localOnly)
+                --budget;
             Light light = GetAdditionalPerObjectLight(index, positionWS, shadowMask);
             half3 lightColor = light.color * light.distanceAttenuation;
 
@@ -261,7 +275,7 @@ half3 EvaluateDynamicLighting(float3 positionWS, half3 normalWS, half4 shadowMas
 
 float3 BakeLocalLighting(float3 positionWS, half3 normalWS)
 {
-    if (_DynamicLightingMultiplier <= 0.0f || _LightingIsEnabled == 0)
+    if (_AdditionalLightsCount.y == 0 || _DynamicLightingMultiplier <= 0.0f || _LightingIsEnabled == 0)
         return 0;
     return EvaluateDynamicLighting(positionWS, normalWS, 1.0h, true) * _DynamicLightingMultiplier;
 }
