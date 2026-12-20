@@ -1,16 +1,57 @@
-# com.hauntedpsx.render-pipelines.psx
-A scriptable render pipeline for emulating Playstation-1-style graphics on contemporary hardware.
+# HauntedPS1 Render Pipeline (HPSXRP)
 
-Built for, and verified in Unity version 2019.3, 2019.4 LTS, 2020.1, 2020.2, 2020-LTS, 2021.1, 2021.2, 2021-LTS, 2022.1, 2022.2, 2022.3, 6.0, 6.1, 6.2
+A Unity Scriptable Render Pipeline for PlayStation and Nintendo 64–style graphics. This fork of [the original HPSXRP](https://github.com/pastasfuture/com.hauntedpsx.render-pipelines.psx) adds projected decals, camera-wide texture filtering, HDR emission, bloom and colour grading.
 
-# Installation Guide
-https://github.com/pastasfuture/com.hauntedpsx.render-pipelines.psx/wiki/Installation-Guide
+**Native resolution is the default in this fork.** You can keep low-resolution textures sharp at full display resolution or lower the camera’s render resolution independently.
 
-# Discord Server
-The Haunted PS1 -> Collabs -> hpsxrp
-https://discord.com/invite/3Yg3Yhh
+## Install in Unity
 
-# Primary Author Itch.io
-https://pastasfuture.itch.io
-and
-https://future-reality-softworks.itch.io/
+This fork is developed with Unity 6.4 (6000.4.7f1). Earlier Unity versions supported by the original pipeline haven’t been verified with these changes.
+
+1. In Unity’s Package Manager, choose **Install package from Git URL** and enter the following URL.
+
+   ```text
+   https://github.com/awhiskin/com.hauntedpsx.render-pipelines.psx.git#master
+   ```
+
+2. Choose **HauntedPS1 → Create HauntedPS1 Render Pipeline Asset** and save the asset in your project.
+3. Assign the asset under **Project Settings → Graphics**. Check **Project Settings → Quality** for a pipeline override on the active quality level.
+4. Create a material using **PSX/PSXLit** and assign it to a mesh.
+5. Add a global **Volume** with a new profile. Choose **Add Override → HauntedPS1 → CameraVolume**. Include the volume’s layer in the camera’s culling mask.
+
+For a reproducible install, replace `master` in the URL with a commit hash.
+
+## Camera resolution and filtering
+
+The checkbox beside each setting enables its override. Other active volumes can still supply values for settings you leave unchecked.
+
+| Goal | CameraVolume settings |
+| --- | --- |
+| Render at native resolution | Leave **Rasterization Resolution X** and **Y** unchecked across active volumes. To override a lower-priority resolution, set **Aspect Ratio Mode** to **Native**. |
+| Render at a lower resolution | Choose a non-native aspect mode and override the target dimensions. Free modes adapt the result to the camera aspect ratio. |
+| Use each material’s filter | Leave the **Bilinear Mipmaps** override unchecked. |
+| Force nearest-neighbour sampling | Enable the **Bilinear Mipmaps** override and set its value to **Off**. |
+| Smooth textures at a distance | Enable the override and set it to **On**. Enable **Generate Mip Maps** on the texture importer to supply the smaller mip levels. |
+
+The filtering override affects PSXLit and terrain material sampling. It does not change texture import settings or smooth the final framebuffer.
+
+## Project a decal
+
+Choose **GameObject → HauntedPS1 → PSX Decal Projector**, assign a texture and position the projection box so it intersects an opaque surface. Adjust width, height and projection depth to fit the mark.
+
+- For a scorch mark, try **Multiply** and keep the projection shallow to avoid marking nearby surfaces.
+- Use **Angle Fade** to reduce stretching on steep surfaces and **Edge Fade Width** to soften the boundary.
+- Enable **Lit** to sample dynamic lights and baked probes. Use **Decal Ignore Layers** on the pipeline asset to exclude receivers.
+
+Decals are composited before fog so distant marks fade with the surfaces beneath them.
+
+## Bloom and colour grading
+
+Add these overrides to the volume profile under **HauntedPS1**. Turn on **Is Enabled** for each effect you want to use.
+
+- **PSX Bloom** — Start with threshold and intensity, then tune radius. Use a fixed **Reference Height** for a consistent glow as render resolution changes. Set it to zero to size the bloom buffers from the current render resolution. For glowing PSXLit materials, set an HDR emission colour and increase **Emission Strength** in the bloom override.
+- **PSX Colour Grading** — Adjust exposure, contrast, saturation, temperature, tint and lift/gamma/gain. For a lookup table, use a horizontal 2D strip with width equal to height squared, such as 1024 × 32. **LUT Strength** controls its contribution.
+
+## Credits and licence
+
+Original pipeline by [Nicholas Brancaccio (pastasfuture)](https://pastasfuture.itch.io/) and the HauntedPS1 community. See the [MIT licence](LICENSE) for attribution and redistribution terms.
