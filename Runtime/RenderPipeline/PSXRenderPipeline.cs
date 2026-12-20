@@ -22,7 +22,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
         Material accumulationMotionBlurMaterial;
         Material copyColorRespectFlipYMaterial;
         Material bloomMaterial;
-        Material crtMaterial;
+        Material finalBlitMaterial;
         int[] compressionCSKernels;
 
         // Use to detect frame changes (for accurate frame count in editor, consider using psxCamera.GetCameraFrameCount)
@@ -89,7 +89,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                 gradingMaterial = CoreUtils.CreateEngineMaterial(m_Asset.renderPipelineResources.shaders.gradingPS);
             if (m_Asset.renderPipelineResources.shaders.bloomPS)
                 bloomMaterial = CoreUtils.CreateEngineMaterial(m_Asset.renderPipelineResources.shaders.bloomPS);
-            this.crtMaterial = CoreUtils.CreateEngineMaterial(m_Asset.renderPipelineResources.shaders.crtPS);
+            this.finalBlitMaterial = CoreUtils.CreateEngineMaterial(m_Asset.renderPipelineResources.shaders.finalBlitPS);
 
             FindComputeKernels();
             AllocateLighting();
@@ -106,7 +106,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
             CoreUtils.Destroy(copyColorRespectFlipYMaterial);
             CoreUtils.Destroy(gradingMaterial);
             CoreUtils.Destroy(bloomMaterial);
-            CoreUtils.Destroy(crtMaterial);
+            CoreUtils.Destroy(finalBlitMaterial);
             compressionCSKernels = null;
             DisposeLighting();
             DeinitializeVolumeManager();
@@ -172,8 +172,8 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                         rasterizationHeight = camera.pixelHeight / Mathf.CeilToInt((float)camera.pixelHeight / (float)rasterizationHeight);
                     }
 
-                    // Compute uniform for handling the potential rasterization render target aspect ratio vs CRT shader render target aspect ratio discrepancy.
-                    // This occurs due to rounding error, or due to locked rasterization aspect ratio (i.e: to simulate CRT 1.33).
+                    // Compute uniform for handling the potential rasterization render target aspect ratio vs output render target aspect ratio discrepancy.
+                    // This occurs due to rounding error, or due to locked rasterization aspect ratio (e.g. 4:3).
                     if ((volumeSettings.aspectMode.value == CameraVolume.CameraAspectMode.FreeFitPixelPerfect)
                         || (volumeSettings.aspectMode.value == CameraVolume.CameraAspectMode.LockedFitPixelPerfect))
                     {
@@ -368,7 +368,6 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
 
                     DrawLegacyCanvasUI(context, camera, ref cullingResults);
 
-                    // TODO: Draw post image effect gizmos before or after CRT filter?
                     DrawGizmos(context, camera, GizmoSubset.PreImageEffects);
                     DrawGizmos(context, camera, GizmoSubset.PostImageEffects);
                 }
@@ -380,10 +379,9 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                 cmd.SetRenderTarget(camera.targetTexture);
                 PSXRenderPipeline.SetViewport(cmd, camera, camera.targetTexture);
                 {
-                    PushGlobalPostProcessingParameters(camera, cmd, m_Asset, rasterizationRT, rasterizationWidth, rasterizationHeight, cameraAspectModeUVScaleBias);
+                    PushGlobalPostProcessingParameters(camera, cmd, rasterizationRT, rasterizationWidth, rasterizationHeight, cameraAspectModeUVScaleBias);
                     PushCompressionParameters(camera, cmd, m_Asset, rasterizationRT, compressionCSKernels);
-                    PushCathodeRayTubeParameters(camera, cmd, crtMaterial);
-                    PSXRenderPipeline.DrawFullScreenQuad(cmd, crtMaterial);
+                    PSXRenderPipeline.DrawFullScreenQuad(cmd, finalBlitMaterial);
 
                     TryDrawAccumulationMotionBlurFinalBlit(psxCamera, cmd, camera.targetTexture, copyColorRespectFlipYMaterial);
                 }
@@ -707,18 +705,6 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
             return lightingIsEnabled;
         }
 
-        // Needs to be accessible to PSXMaterialUtils for PrecisionGeometryOverrideMode.Override calculations.
-        public static Vector2 ComputePrecisionGeometryParameters(float precisionGeometryNormalized)
-        {
-            // Warning: This function needs to stay in sync with MaterialFunctions.hlsl::ApplyPrecisionGeometryToPositionCS().
-            // The these exponents will be dynamically calculated in the shader if a material chooses to override the global precision geometry value.
-            float precisionGeometryExponent = Mathf.Lerp(6.0f, 0.0f, precisionGeometryNormalized);
-            float precisionGeometryScaleInverse = Mathf.Pow(2.0f, precisionGeometryExponent);
-            float precisionGeometryScale = 1.0f / precisionGeometryScaleInverse;
-
-            return new Vector2(precisionGeometryScale, precisionGeometryScaleInverse);
-        }
-
         static void PushPrecisionParameters(Camera camera, CommandBuffer cmd, PSXRenderPipelineAsset asset)
         {
             using (new ProfilingScope(cmd, PSXProfilingSamplers.s_PushPrecisionParameters))
@@ -726,27 +712,6 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                 var volumeSettings = VolumeManager.instance.stack.GetComponent<PrecisionVolume>();
                 if (!volumeSettings) volumeSettings = PrecisionVolume.@default;
 
-                cmd.SetGlobalVector(PSXShaderIDs._GeometryPushbackParameters, new Vector4(
-                    volumeSettings.geometryPushbackEnabled.value ? 1.0f : 0.0f,
-                    volumeSettings.geometryPushbackMinMax.value.x,
-                    volumeSettings.geometryPushbackMinMax.value.y,
-                    0.0f
-                ));
-
-                bool precisionGeometryEnabled = volumeSettings.geometryEnabled.value;
-                if (precisionGeometryEnabled)
-                {
-                    Vector2 precisionGeometryScaleAndScaleInverse = ComputePrecisionGeometryParameters(volumeSettings.geometry.value);
-
-                    // Note: The raw volumeSettings.geometry [0, 1] slider value is needed in the shader for per-material override modes, since the blending needs to happen on the raw parameter.
-                    // The fast path transformed scale and scaleInverse terms are still used when no per-material override is used.
-                    cmd.SetGlobalVector(PSXShaderIDs._PrecisionGeometry, new Vector4(precisionGeometryScaleAndScaleInverse.x, precisionGeometryScaleAndScaleInverse.y, volumeSettings.geometry.value, precisionGeometryEnabled ? 1.0f : 0.0f));
-                }
-                else
-                {
-                    cmd.SetGlobalVector(PSXShaderIDs._PrecisionGeometry, Vector4.zero);
-                }
-                
                 int precisionColorIndex = Mathf.FloorToInt(volumeSettings.color.value * 7.0f + 0.5f);
                 float precisionChromaBit = volumeSettings.chroma.value;
                 Vector3 precisionColor = Vector3.zero; // Silence the compiler warnings.
@@ -782,9 +747,6 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                 }
 
                 cmd.SetGlobalVector(PSXShaderIDs._PrecisionAlphaAndInverse, new Vector2(precisionAlpha, 1.0f / precisionAlpha));
-
-                float affineTextureWarping = volumeSettings.affineTextureWarping.value;
-                cmd.SetGlobalFloat(PSXShaderIDs._AffineTextureWarping, affineTextureWarping);
 
                 cmd.SetGlobalFloat(PSXShaderIDs._FramebufferDither, volumeSettings.framebufferDither.value);
                 Texture2D framebufferDitherTex = GetFramebufferDitherTexFromAssetAndFrame(asset, (uint)Time.frameCount);
@@ -1024,7 +986,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
             }  
         }
 
-        static void PushGlobalPostProcessingParameters(Camera camera, CommandBuffer cmd, PSXRenderPipelineAsset asset, RTHandle rasterizationRT, int rasterizationWidth, int rasterizationHeight, Vector4 cameraAspectModeUVScaleBias)
+        static void PushGlobalPostProcessingParameters(Camera camera, CommandBuffer cmd, RTHandle rasterizationRT, int rasterizationWidth, int rasterizationHeight, Vector4 cameraAspectModeUVScaleBias)
         {
             using (new ProfilingScope(cmd, PSXProfilingSamplers.s_PushGlobalPostProcessingParameters))
             {
@@ -1058,14 +1020,6 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                 cmd.SetGlobalVector(PSXShaderIDs._ScreenSizeRasterization, new Vector4(rasterizationWidth, rasterizationHeight, 1.0f / (float)rasterizationWidth, 1.0f / (float)rasterizationHeight));
                 cmd.SetGlobalVector(PSXShaderIDs._ScreenSizeRasterizationRTScaled, new Vector4(rasterizationRT.rt.width, rasterizationRT.rt.height, 1.0f / (float)rasterizationRT.rt.width, 1.0f / (float)rasterizationRT.rt.height));
                 cmd.SetGlobalTexture(PSXShaderIDs._FrameBufferTexture, rasterizationRT);
-
-                Texture2D whiteNoiseTexture = GetWhiteNoise1024RGBTexFromAssetAndFrame(asset, (uint)Time.frameCount);
-                cmd.SetGlobalTexture(PSXShaderIDs._WhiteNoiseTexture, whiteNoiseTexture);
-                cmd.SetGlobalVector(PSXShaderIDs._WhiteNoiseSize, new Vector4(whiteNoiseTexture.width, whiteNoiseTexture.height, 1.0f / (float)whiteNoiseTexture.width, 1.0f / (float)whiteNoiseTexture.height));
-                
-                Texture2D blueNoiseTexture = GetBlueNoise16RGBTexFromAssetAndFrame(asset, (uint)Time.frameCount);
-                cmd.SetGlobalTexture(PSXShaderIDs._BlueNoiseTexture, blueNoiseTexture);
-                cmd.SetGlobalVector(PSXShaderIDs._BlueNoiseSize, new Vector4(blueNoiseTexture.width, blueNoiseTexture.height, 1.0f / (float)blueNoiseTexture.width, 1.0f / (float)blueNoiseTexture.height));
                 
                 float time = GetAnimatedMaterialsTime(camera);
                 cmd.SetGlobalVector(PSXShaderIDs._Time, new Vector4(time / 20.0f, time, time * 2.0f, time * 3.0f));
@@ -1094,30 +1048,6 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
             }
 
             return ditherTexture;
-        }
-
-        static Texture2D GetWhiteNoise1024RGBTexFromAssetAndFrame(PSXRenderPipelineAsset asset, uint frameCount)
-        {
-            Texture2D whiteNoiseTexture = Texture2D.grayTexture;
-            if (asset.renderPipelineResources.textures.whiteNoise1024RGBTex != null && asset.renderPipelineResources.textures.whiteNoise1024RGBTex.Length > 0)
-            {
-                uint whiteNoiseTextureIndex = frameCount % (uint)asset.renderPipelineResources.textures.whiteNoise1024RGBTex.Length;
-                whiteNoiseTexture = asset.renderPipelineResources.textures.whiteNoise1024RGBTex[whiteNoiseTextureIndex];
-            }
-
-            return whiteNoiseTexture;
-        }
-
-        static Texture2D GetBlueNoise16RGBTexFromAssetAndFrame(PSXRenderPipelineAsset asset, uint frameCount)
-        {
-            Texture2D blueNoiseTexture = Texture2D.grayTexture;
-            if (asset.renderPipelineResources.textures.blueNoise16RGBTex != null && asset.renderPipelineResources.textures.blueNoise16RGBTex.Length > 0)
-            {
-                uint blueNoiseTextureIndex = frameCount % (uint)asset.renderPipelineResources.textures.blueNoise16RGBTex.Length;
-                blueNoiseTexture = asset.renderPipelineResources.textures.blueNoise16RGBTex[blueNoiseTextureIndex];
-            }
-
-            return blueNoiseTexture;
         }
 
         static int ComputeCompressionKernelIndex(CompressionVolume.CompressionMode mode, CompressionVolume.CompressionColorspace colorspace)
@@ -1541,136 +1471,6 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
             cmd.SetRenderTarget(destination);
             PSXRenderPipeline.SetViewport(cmd, destination);
             PSXRenderPipeline.DrawFullScreenQuad(cmd, copyColorRespectFlipYMaterial);
-        }
-
-        static void PushCathodeRayTubeParameters(Camera camera, CommandBuffer cmd, Material crtMaterial)
-        {
-            using (new ProfilingScope(cmd, PSXProfilingSamplers.s_PushCathodeRayTubeParameters))
-            {
-                var volumeSettings = VolumeManager.instance.stack.GetComponent<CathodeRayTubeVolume>();
-                if (!volumeSettings) volumeSettings = CathodeRayTubeVolume.@default;
-
-                cmd.SetGlobalInt(PSXShaderIDs._CRTIsEnabled, volumeSettings.isEnabled.value ? 1 : 0);
-
-                cmd.SetGlobalFloat(PSXShaderIDs._CRTBloom, volumeSettings.bloom.value);
-
-                switch (volumeSettings.grateMaskMode.value)
-                {
-                    case CathodeRayTubeVolume.CRTGrateMaskMode.CompressedTV:
-                        crtMaterial.EnableKeyword(PSXShaderKeywords.s_CRT_MASK_COMPRESSED_TV);
-                        crtMaterial.DisableKeyword(PSXShaderKeywords.s_CRT_MASK_APERATURE_GRILL);
-                        crtMaterial.DisableKeyword(PSXShaderKeywords.s_CRT_MASK_VGA);
-                        crtMaterial.DisableKeyword(PSXShaderKeywords.s_CRT_MASK_VGA_STRETCHED);
-                        crtMaterial.DisableKeyword(PSXShaderKeywords.s_CRT_MASK_TEXTURE);
-                        crtMaterial.DisableKeyword(PSXShaderKeywords.s_CRT_MASK_DISABLED);
-                        break;
-
-                    case CathodeRayTubeVolume.CRTGrateMaskMode.ApertureGrill:
-                        crtMaterial.DisableKeyword(PSXShaderKeywords.s_CRT_MASK_COMPRESSED_TV);
-                        crtMaterial.EnableKeyword(PSXShaderKeywords.s_CRT_MASK_APERATURE_GRILL);
-                        crtMaterial.DisableKeyword(PSXShaderKeywords.s_CRT_MASK_VGA);
-                        crtMaterial.DisableKeyword(PSXShaderKeywords.s_CRT_MASK_VGA_STRETCHED);
-                        crtMaterial.DisableKeyword(PSXShaderKeywords.s_CRT_MASK_TEXTURE);
-                        crtMaterial.DisableKeyword(PSXShaderKeywords.s_CRT_MASK_DISABLED);
-                        break;
-
-                    case CathodeRayTubeVolume.CRTGrateMaskMode.VGA:
-                        crtMaterial.DisableKeyword(PSXShaderKeywords.s_CRT_MASK_COMPRESSED_TV);
-                        crtMaterial.DisableKeyword(PSXShaderKeywords.s_CRT_MASK_APERATURE_GRILL);
-                        crtMaterial.EnableKeyword(PSXShaderKeywords.s_CRT_MASK_VGA);
-                        crtMaterial.DisableKeyword(PSXShaderKeywords.s_CRT_MASK_VGA_STRETCHED);
-                        crtMaterial.DisableKeyword(PSXShaderKeywords.s_CRT_MASK_TEXTURE);
-                        crtMaterial.DisableKeyword(PSXShaderKeywords.s_CRT_MASK_DISABLED);
-                        break;
-
-                    case CathodeRayTubeVolume.CRTGrateMaskMode.VGAStretched:
-                        crtMaterial.DisableKeyword(PSXShaderKeywords.s_CRT_MASK_COMPRESSED_TV);
-                        crtMaterial.DisableKeyword(PSXShaderKeywords.s_CRT_MASK_APERATURE_GRILL);
-                        crtMaterial.DisableKeyword(PSXShaderKeywords.s_CRT_MASK_VGA);
-                        crtMaterial.EnableKeyword(PSXShaderKeywords.s_CRT_MASK_VGA_STRETCHED);
-                        crtMaterial.DisableKeyword(PSXShaderKeywords.s_CRT_MASK_TEXTURE);
-                        crtMaterial.DisableKeyword(PSXShaderKeywords.s_CRT_MASK_DISABLED);
-                        break;
-
-                    case CathodeRayTubeVolume.CRTGrateMaskMode.Texture:
-                        crtMaterial.DisableKeyword(PSXShaderKeywords.s_CRT_MASK_COMPRESSED_TV);
-                        crtMaterial.DisableKeyword(PSXShaderKeywords.s_CRT_MASK_APERATURE_GRILL);
-                        crtMaterial.DisableKeyword(PSXShaderKeywords.s_CRT_MASK_VGA);
-                        crtMaterial.DisableKeyword(PSXShaderKeywords.s_CRT_MASK_VGA_STRETCHED);
-                        crtMaterial.EnableKeyword(PSXShaderKeywords.s_CRT_MASK_TEXTURE);
-                        crtMaterial.DisableKeyword(PSXShaderKeywords.s_CRT_MASK_DISABLED);
-                        break;
-
-                    case CathodeRayTubeVolume.CRTGrateMaskMode.Disabled:
-                        crtMaterial.DisableKeyword(PSXShaderKeywords.s_CRT_MASK_COMPRESSED_TV);
-                        crtMaterial.DisableKeyword(PSXShaderKeywords.s_CRT_MASK_APERATURE_GRILL);
-                        crtMaterial.DisableKeyword(PSXShaderKeywords.s_CRT_MASK_VGA);
-                        crtMaterial.DisableKeyword(PSXShaderKeywords.s_CRT_MASK_VGA_STRETCHED);
-                        crtMaterial.DisableKeyword(PSXShaderKeywords.s_CRT_MASK_TEXTURE);
-                        crtMaterial.EnableKeyword(PSXShaderKeywords.s_CRT_MASK_DISABLED);
-                        break;
-
-                    default:
-                        break;
-                }
-
-                if (volumeSettings.grateMaskMode.value == CathodeRayTubeVolume.CRTGrateMaskMode.Texture
-                    && volumeSettings.grateMaskTexture.value != null)
-                {
-                    Texture2D grateMaskTexture = (Texture2D)volumeSettings.grateMaskTexture.value;
-                    cmd.SetGlobalTexture(PSXShaderIDs._CRTGrateMaskTexture, grateMaskTexture);
-                    cmd.SetGlobalVector(PSXShaderIDs._CRTGrateMaskSize, new Vector4(
-                        grateMaskTexture.width,
-                        grateMaskTexture.height,
-                        1.0f / (float)grateMaskTexture.width,
-                        1.0f / (float)grateMaskTexture.height
-                    ));
-                }
-                else
-                {
-                    cmd.SetGlobalTexture(PSXShaderIDs._CRTGrateMaskTexture, Texture2D.whiteTexture);
-                    cmd.SetGlobalVector(PSXShaderIDs._CRTGrateMaskSize, new Vector4(1.0f, 1.0f, 1.0f, 1.0f));
-                }
-                
-
-                cmd.SetGlobalVector(PSXShaderIDs._CRTGrateMaskScale, new Vector2(volumeSettings.grateMaskScale.value, 1.0f / volumeSettings.grateMaskScale.value));
-
-                // Hardness of scanline.
-                //  -8.0 = soft
-                // -16.0 = medium
-                cmd.SetGlobalFloat(PSXShaderIDs._CRTScanlineSharpness, Mathf.Lerp(-8.0f, -32.0f, volumeSettings.scanlineSharpness.value));
-
-                // Hardness of pixels in scanline.
-                // -2.0 = soft
-                // -4.0 = hard
-                cmd.SetGlobalFloat(PSXShaderIDs._CRTImageSharpness, Mathf.Lerp(-2.0f, -4.0f, volumeSettings.imageSharpness.value));
-
-                cmd.SetGlobalVector(PSXShaderIDs._CRTBloomSharpness, new Vector2(
-                    // Hardness of short horizontal bloom.
-                    //  -0.5 = wide to the point of clipping (bad)
-                    //  -1.0 = wide
-                    //  -2.0 = not very wide at all
-                    Mathf.Lerp(-1.0f, -2.0f, volumeSettings.bloomSharpnessX.value),
-
-                    // Hardness of short vertical bloom.
-                    //  -1.0 = wide to the point of clipping (bad)
-                    //  -1.5 = wide
-                    //  -4.0 = not very wide at all
-                    Mathf.Lerp(-1.5f, -4.0f, volumeSettings.bloomSharpnessY.value)
-                ));
-
-                cmd.SetGlobalFloat(PSXShaderIDs._CRTNoiseIntensity, volumeSettings.noiseIntensity.value);
-                cmd.SetGlobalFloat(PSXShaderIDs._CRTNoiseSaturation, volumeSettings.noiseSaturation.value);
-
-                cmd.SetGlobalVector(PSXShaderIDs._CRTGrateMaskIntensityMinMax, new Vector2(volumeSettings.grateMaskIntensityMin.value * 2.0f, volumeSettings.grateMaskIntensityMax.value * 2.0f));
-
-                // Display warp.
-                // 0.0 = none
-                // 1.0/8.0 = extreme
-                cmd.SetGlobalVector(PSXShaderIDs._CRTBarrelDistortion, new Vector2(volumeSettings.barrelDistortionX.value * 0.125f, volumeSettings.barrelDistortionY.value * 0.125f));
-            
-                cmd.SetGlobalFloat(PSXShaderIDs._CRTVignetteSquared, volumeSettings.vignette.value * volumeSettings.vignette.value);
-            }
         }
 
         static void DrawSceneViewUI(Camera camera)

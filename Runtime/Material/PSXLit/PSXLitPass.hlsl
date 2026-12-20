@@ -23,7 +23,7 @@ struct Attributes
 struct Varyings
 {
     float4 vertex : SV_POSITION;
-    float3 uvw : TEXCOORD0;
+    float2 uv : TEXCOORD0;
     float3 positionVS : TEXCOORD1;
     float3 positionWS : TEXCOORD2;
     float3 normalWS : TEXCOORD3;
@@ -53,7 +53,6 @@ Varyings LitPassVertex(Attributes v)
     float3 objectPositionVS = TransformWorldToView(objectPositionWS);
     float3 positionWS = TransformObjectToWorld(v.vertex.xyz);
     float3 positionVS = TransformWorldToView(positionWS);
-    ApplyGeometryPushbackToPosition(positionWS, positionVS, _GeometryPushbackParameters);
 
     float4 positionCS = TransformWorldToHClip(positionWS);
     o.vertex = positionCS;
@@ -66,17 +65,18 @@ Varyings LitPassVertex(Attributes v)
     float precisionChromaBit = _PrecisionColorInverse.w;
     ApplyPrecisionColorOverride(precisionColor, precisionColorInverse, _PrecisionColor.rgb, _PrecisionColorInverse.rgb, precisionColorIndexNormalized, precisionChromaBit, _PrecisionColorOverrideMode, _PrecisionColorOverrideParameters);
 
-    o.vertex = ApplyPrecisionGeometryToPositionCS(positionWS, positionVS, o.vertex, _PrecisionGeometryOverrideMode, _PrecisionGeometryOverrideParameters, _DrawDistanceOverrideMode, _DrawDistanceOverride);
-    o.uvw = ApplyAffineTextureWarpingToUVW(uv, positionCS.w, _AffineTextureWarpingWeight);
-    o.color = EvaluateVertexColorPerVertex(v.color, o.uvw.z);
+    o.vertex = ApplyRasterPrecision(positionWS, positionVS, o.vertex, _DrawDistanceOverrideMode, _DrawDistanceOverride);
+    o.uv = uv;
+    o.color = EvaluateVertexColorPerVertex(v.color);
     if (_PSXDecalPass == PSX_DECAL_DEPTH) return o;
-    o.positionVS = positionVS; // TODO: Apply affine warping?
-    o.positionWS = positionWS; // TODO: Apply affine warping?
-    o.lightmapUV = v.lightmapUV.xy * unity_LightmapST.xy + unity_LightmapST.zw; // TODO: Apply affine warping?
+    o.positionVS = positionVS;
+    o.positionWS = positionWS;
+    o.lightmapUV = _UseSceneLightmap > 0.5f ? v.lightmapUV : v.lightmapUV.xy * unity_LightmapST.xy + unity_LightmapST.zw;
     o.normalWS = TransformObjectToWorldNormal(v.normal);
     o.normalWS = EvaluateNormalDoubleSidedPerVertex(o.normalWS, o.positionWS, _WorldSpaceCameraPos);
-    o.lighting = EvaluateLightingPerVertex(objectPositionWS, positionWS, o.normalWS, v.color, o.lightmapUV, o.uvw.z);
-    o.fog = EvaluateFogPerVertex(objectPositionWS, objectPositionVS, positionWS, positionVS, o.uvw.z, _FogWeight, precisionColor, precisionColorInverse);
+    if (_UseSceneLightmap < 0.5f)
+        o.lighting = EvaluateLightingPerVertex(objectPositionWS, positionWS, o.normalWS, v.color, o.lightmapUV);
+    o.fog = EvaluateFogPerVertex(objectPositionWS, objectPositionVS, positionWS, positionVS, _FogWeight, precisionColor, precisionColorInverse);
 
     return o;
 }
@@ -90,14 +90,10 @@ half4 LitPassFragment(Varyings i, FRONT_FACE_TYPE cullFace : FRONT_FACE_SEMANTIC
 #endif
     float2 positionSS = i.vertex.xy;
 
-    // Remember, we multipled all interpolated vertex values by positionCS.w in order to counter contemporary hardware's perspective correct interpolation.
-    // We need to post multiply all interpolated vertex values by the interpolated positionCS.w (stored in uvw.z) component to "normalize" the interpolated values.
-    float interpolatorNormalization = 1.0f / i.uvw.z;
-
     float3 normalWS = normalize(i.normalWS);
     normalWS = EvaluateNormalDoubleSidedPerPixel(normalWS, cullFace);
 
-    float2 uv = i.uvw.xy * interpolatorNormalization;
+    float2 uv = i.uv;
     float2 uvColor = TRANSFORM_TEX(uv, _MainTex);
 
     float4 texelSizeLod;
@@ -107,7 +103,7 @@ half4 LitPassFragment(Varyings i, FRONT_FACE_TYPE cullFace : FRONT_FACE_SEMANTIC
 
     float4 color = _MainColor * SampleTextureWithFilterMode(TEXTURE2D_ARGS(_MainTex, sampler_MainTex), uvColor, texelSizeLod, lod);
 
-    color = ApplyVertexColorPerPixelColor(color, i.color, interpolatorNormalization, _VertexColorBlendMode);
+    color = ApplyVertexColorPerPixelColor(color, i.color, _VertexColorBlendMode);
 
 #if _ALPHATEST_ON
     // Perform alpha cutoff transparency (i.e: discard pixels in the holes of a chain link fence texture, or in the negative space of a leaf texture).
@@ -125,7 +121,7 @@ half4 LitPassFragment(Varyings i, FRONT_FACE_TYPE cullFace : FRONT_FACE_SEMANTIC
     float3 energy = 0;
 #if defined(_EMISSION)
     energy = _EmissionColor * SampleTextureWithFilterMode(TEXTURE2D_ARGS(_EmissionTexture, sampler_EmissionTexture), uvColor, texelSizeLod, lod).rgb;
-    energy = ApplyVertexColorPerPixelEmission(energy, i.color, interpolatorNormalization);
+    energy = ApplyVertexColorPerPixelEmission(energy, i.color);
 #else
     energy = color.rgb;
 #endif
@@ -134,7 +130,7 @@ half4 LitPassFragment(Varyings i, FRONT_FACE_TYPE cullFace : FRONT_FACE_SEMANTIC
     float3 fogPrecision, inversePrecision;
     ApplyPrecisionColorOverride(fogPrecision, inversePrecision, _PrecisionColor.rgb, _PrecisionColorInverse.rgb,
         _PrecisionColor.w, _PrecisionColorInverse.w, _PrecisionColorOverrideMode, _PrecisionColorOverrideParameters);
-    float4 fog = EvaluateFogPerPixel(i.positionWS, i.positionVS, positionSS, i.fog, interpolatorNormalization, _FogWeight, fogPrecision, inversePrecision);
+    float4 fog = EvaluateFogPerPixel(i.positionWS, i.positionVS, positionSS, i.fog, _FogWeight, fogPrecision, inversePrecision);
     energy *= saturate(1.0 - fog.a);
 #endif
     return half4(max(energy, 0.0) * _BloomEmission, 0);
@@ -163,16 +159,28 @@ half4 LitPassFragment(Varyings i, FRONT_FACE_TYPE cullFace : FRONT_FACE_SEMANTIC
     color.rgb = SRGBToLinear(color.rgb);
     color = ApplyAlphaBlendTransformToColor(color);
 
-    float3 lighting = EvaluateLightingPerPixel(i.positionWS, normalWS, i.lighting, i.lightmapUV, interpolatorNormalization);
-    lighting = ApplyLightingClampModeToLighting(lighting);
-    color = ApplyLightingToColor(lighting, color);
+    // The custom bake includes direct light and bounces. Sample it per pixel
+    // even on Gouraud materials, without adding Unity probes or the sun twice.
+    if (_UseSceneLightmap > 0.5f)
+    {
+        if (_LightingIsEnabled > 0.5f)
+        {
+            float3 baked = SAMPLE_TEXTURE2D(_SceneLightmap, sampler_SceneLightmap, i.lightmapUV).rgb;
+            color.rgb *= ApplyLightingClampModeToLighting(baked * _VertexColorLightingMultiplier);
+        }
+    }
+    else
+    {
+        float3 lighting = EvaluateLightingPerPixel(i.positionWS, normalWS, i.lighting, i.lightmapUV);
+        color = ApplyLightingToColor(ApplyLightingClampModeToLighting(lighting), color);
+    }
 
 #if defined(_EMISSION)
     // Convert to sRGB 5:6:5 color space, then from sRGB to Linear.
     float3 emission = _EmissionColor.rgb * SampleTextureWithFilterMode(TEXTURE2D_ARGS(_EmissionTexture, sampler_EmissionTexture), uvColor, texelSizeLod, lod).rgb;
     emission = ApplyPrecisionColorToColorSRGB(float4(emission, 0.0f), precisionColor, precisionColorInverse).rgb;
     emission = SRGBToLinear(emission);
-    emission = ApplyVertexColorPerPixelEmission(emission, i.color, interpolatorNormalization);
+    emission = ApplyVertexColorPerPixelEmission(emission, i.color);
     emission = ApplyAlphaBlendTransformToEmission(emission, color.a);
 
     color.rgb += emission;
@@ -213,7 +221,7 @@ half4 LitPassFragment(Varyings i, FRONT_FACE_TYPE cullFace : FRONT_FACE_SEMANTIC
 #endif
 
     color.rgb = ApplyDecals(color.rgb, positionSS);
-    float4 fog = EvaluateFogPerPixel(i.positionWS, i.positionVS, positionSS, i.fog, interpolatorNormalization, _FogWeight, precisionColor, precisionColorInverse);
+    float4 fog = EvaluateFogPerPixel(i.positionWS, i.positionVS, positionSS, i.fog, _FogWeight, precisionColor, precisionColorInverse);
     fog.a = ApplyAlphaBlendTransformToFog(fog.a, color.a);
     // The background already contains the fog colour. Fade additive layers after
     // dithering so even overlapping sprites contribute nothing in full fog.

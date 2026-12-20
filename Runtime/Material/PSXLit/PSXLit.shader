@@ -2,6 +2,8 @@
 {
     Properties
     {
+        [HideInInspector][PerRendererData] _SceneLightmap("Baked mesh lighting", 2D) = "white" {}
+        [HideInInspector][PerRendererData] _UseSceneLightmap("Use baked mesh lighting", Float) = 0
         [HideInInspector] _VertexProbeLighting("Ambient RGB and sun visibility", Vector) = (0,0,0,1)
         [HideInInspector] _VertexProbeParams("Probe blend and sun key", Vector) = (0,0,0,0)
         _MainTex("MainTex", 2D) = "white" {}
@@ -12,10 +14,6 @@
         _EmissionBakedMultiplier("EmissionBakedMultiplier", Float) = 1.0
         _AlphaClippingDitherIsEnabled("_AlphaClippingDitherIsEnabled", Float) = 0.0
         _AlphaClippingScaleBiasMinMax("_AlphaClippingScaleBiasMinMax", Vector) = (1.0, 0.0, 0.0, 1.0)
-        _AffineTextureWarpingWeight("_AffineTextureWarpingWeight", Float) = 1.0
-        _PrecisionGeometryWeight("_PrecisionGeometryWeight", Float) = 1.0
-        _PrecisionGeometryOverrideMode("_PrecisionGeometryOverrideMode", Float) = 0.0
-        _PrecisionGeometryOverrideParameters("_PrecisionGeometryOverrideParameters", Vector) = (0, 0, 0, 0)
         _PrecisionColorOverrideMode("_PrecisionColorOverrideMode", Float) = 0.0
         _PrecisionColorOverrideParameters("_PrecisionColorOverrideParameters", Vector) = (0, 0, 0, 0)
         _FogWeight("_FogWeight", Float) = 1.0

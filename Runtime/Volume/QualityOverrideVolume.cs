@@ -8,7 +8,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
     public class QualityOverrideVolume : VolumeComponent
     {
         // Default to PSX Quality Disabled so that prefab editing is easier
-        // (most of the time you do not want to edit prefabs with low / pixelated / CRT settings on)
+        // (most of the time you do not want to edit prefabs with low / pixelated settings on)
         public BoolParameter isPSXQualityEnabled = new BoolParameter(false);
 
         static QualityOverrideVolume s_Default = null;
