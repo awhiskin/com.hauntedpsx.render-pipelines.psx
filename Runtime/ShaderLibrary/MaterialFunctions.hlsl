@@ -694,6 +694,11 @@ void ComputeLODAndTexelSizeMaybeCallDDX(out float4 texelSizeLod, out float lod, 
 
 float4 SampleTextureWithFilterMode(TEXTURE2D_PARAM(tex, samp), float2 uv, float4 texelSizeLod, float lod)
 {
+    if (_PSXMaterialFilterOverride > 0)
+        return SAMPLE_TEXTURE2D(tex, s_linear_repeat_sampler, uv);
+    if (_PSXMaterialFilterOverride < 0)
+        return SAMPLE_TEXTURE2D_LOD(tex, s_point_repeat_sampler, uv, 0.0f);
+
 #if defined(_TEXTURE_FILTER_MODE_POINT) || defined(_TEXTURE_FILTER_MODE_POINT_MIPMAPS)
     return SampleTextureWithFilterModePoint(TEXTURE2D_ARGS(tex, samp), uv, texelSizeLod, lod);
 #elif defined(_TEXTURE_FILTER_MODE_N64) || defined(_TEXTURE_FILTER_MODE_N64_MIPMAPS)

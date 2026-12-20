@@ -77,6 +77,7 @@ float4 _ProjectionParams;
 
 // PSXQuality
 int _IsPSXQualityEnabled;
+int _PSXMaterialFilterOverride;
 int _DrawDistanceFalloffMode;
 float2 _DrawDistance;
 float4 _GeometryPushbackParameters;
@@ -235,6 +236,7 @@ float4x4 OptimizeProjectionMatrix(float4x4 M)
 // These are the samplers available in the HDRenderPipeline.
 // Avoid declaring extra samplers as they are 4x SGPR each on GCN.
 SAMPLER(s_point_clamp_sampler);
+SAMPLER(s_point_repeat_sampler);
 SAMPLER(s_linear_clamp_sampler);
 SAMPLER(s_linear_repeat_sampler);
 SAMPLER(s_trilinear_clamp_sampler);
