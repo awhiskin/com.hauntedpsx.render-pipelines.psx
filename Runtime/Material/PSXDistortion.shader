@@ -15,15 +15,17 @@ Shader "HauntedPSX/Local Distortion"
         {
             Name "PSXDistortion"
             Tags { "LightMode"="PSXDistortion" }
-            Cull Off ZWrite Off ZTest LEqual
+            Cull Off ZWrite Off ZTest Always
             Blend SrcAlpha OneMinusSrcAlpha
             ColorMask RGB
             HLSLPROGRAM
+            #pragma target 3.5
             #pragma vertex Vert
             #pragma fragment Frag
             #include "Packages/com.hauntedpsx.render-pipelines.psx/Runtime/ShaderLibrary/ShaderFunctions.hlsl"
 
             TEXTURE2D(_PSXDistortionSource);
+            TEXTURE2D(_PSXDistortionDepth);
             float4 _PSXDistortionSize;
             CBUFFER_START(UnityPerMaterial)
                 float _Mode, _Pixels, _Width, _Speed, _Frequency;
@@ -69,9 +71,26 @@ Shader "HauntedPSX/Local Distortion"
                 }
                 float alpha = saturate(mask * i.alpha);
                 clip(alpha - 0.001);
-                float2 pixel = floor(i.position.xy + direction * (_Pixels * alpha));
-                pixel = clamp(pixel, 0, _PSXDistortionSize.xy - 1);
-                return float4(LOAD_TEXTURE2D(_PSXDistortionSource, int2(pixel)).rgb, alpha);
+                int2 destination = int2(i.position.xy);
+                float2 sampleCenter = i.position.xy + direction * (_Pixels * alpha);
+                // Fade outgoing samples instead of stretching the last row/column.
+                float2 edge = min(sampleCenter, _PSXDistortionSize.xy - sampleCenter);
+                float border = min(edge.x, edge.y);
+                if (border <= 0) discard;
+                int2 source = int2(sampleCenter);
+                // Blending the unshifted scene here would erase earlier distortions.
+                if (all(source == destination)) discard;
+                alpha *= saturate(border * 0.5);
+
+                // SV_POSITION.z and the camera depth texture are both in device depth.
+                float atDestination = LOAD_TEXTURE2D(_PSXDistortionDepth, destination).r;
+                float atSource = LOAD_TEXTURE2D(_PSXDistortionDepth, source).r;
+                #if UNITY_REVERSED_Z
+                    clip(i.position.z - max(atDestination, atSource));
+                #else
+                    clip(min(atDestination, atSource) - i.position.z);
+                #endif
+                return float4(LOAD_TEXTURE2D(_PSXDistortionSource, source).rgb, alpha);
             }
             ENDHLSL
         }

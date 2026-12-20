@@ -378,6 +378,19 @@ float3 ApplyDecals(float3 color, float2 positionSS)
 #define _FOG_EVALUATION_MODE_PER_PIXEL
 #endif
 
+void BlendAdditionalFogLayer(inout float3 fogColor, inout float fogAlpha, float falloff,
+    float4 layerLUT, float3 precisionColor, float3 precisionColorInverse)
+{
+    float4 layer = _FogColorLayer1 * lerp(float4(1.0f, 1.0f, 1.0f, 1.0f), layerLUT, _FogColorLUTWeight.y);
+    float3 layerColor = SRGBToLinear(floor(layer.rgb * precisionColor + 0.5f) * precisionColorInverse);
+
+    // Compose in linear space, returning straight RGB for the final discretized alpha blend.
+    float layerAlpha = layer.a * falloff;
+    float baseWeight = fogAlpha * (1.0f - layerAlpha);
+    fogAlpha = baseWeight + layerAlpha;
+    fogColor = (fogColor * baseWeight + layerColor * layerAlpha) / max(fogAlpha, 1e-5f);
+}
+
 float4 EvaluateFogPerVertex(float3 objectPositionWS, float3 objectPositionVS, float3 positionWS, float3 positionVS, float fogWeight, float3 precisionColor, float3 precisionColorInverse)
 {
     float4 fog = 0.0f;
@@ -407,27 +420,13 @@ float4 EvaluateFogPerVertex(float3 objectPositionWS, float3 objectPositionVS, fl
         if (_FogIsAdditionalLayerEnabled)
         {
             FogFalloffData fogFalloffDataLayer1 = EvaluateFogFalloffData(evaluationPositionWS, _WorldSpaceCameraPos, evaluationPositionVS, _FogFalloffModeLayer1, _FogHeightFalloffMirroredLayer1 == 1, _FogDistanceScaleBiasLayer1, _FogFalloffCurvePowerLayer1);
-            float fogAlphaLayer1 = fogFalloffDataLayer1.falloff;
-            fogAlphaLayer1 *= _FogColorLayer1.a * lerp(fogFalloffColorLayer0.a, 1.0f, _FogColorLUTWeight.y);
-
-            float3 fogColorLayer1 = floor(_FogColorLayer1.rgb * lerp(float3(1.0f, 1.0f, 1.0f), fogFalloffColorLayer0.rgb, _FogColorLUTWeight.y) * precisionColor + 0.5f) * precisionColorInverse;
-            fogColorLayer1 = SRGBToLinear(fogColorLayer1);
-            fogColorLayer1 *= fogAlphaLayer1;
-
-            // Blend between fog layer0 and fog layer1 with "over" blend mode:
-            // We store final fogColor as most-multiplied, rather than premultiplied.
-            // This is necessary because we want to perform alpha discretization once, post alpha blending.
-            // In order to do this, we need to compute the blend ratio between the two colors.
-            // Pre-multiplied blend example:
-            // fogColor = fogColor * (1.0f - fogAlphaLayer1) + fogColorLayer1;
-            float fogColorWeight0 = fogAlpha * (1.0f - fogAlphaLayer1);
-            float fogColorWeight1 = fogAlphaLayer1;
-            float fogColorWeightTotal = fogColorWeight0 + fogColorWeight1;
-            float fogColorNormalization = (fogColorWeightTotal > 1e-5f) ? (1.0f / fogColorWeightTotal) : 0.0f;
-            fogColor = (fogColor * fogColorWeight0 + fogColorLayer1 * fogColorWeight1) * fogColorNormalization;
-
-            // Apply over blend mode to alpha channel.
-            fogAlpha = fogAlpha * (1.0f - fogAlphaLayer1) + fogAlphaLayer1;
+            // Only the 2D LUT depends on layer-specific distance and height.
+#if defined(_FOG_COLOR_LUT_MODE_TEXTURE2D_DISTANCE_AND_HEIGHT)
+            float4 layerLUT = EvaluateFogFalloffColorPerVertex(fogFalloffDataLayer1);
+#else
+            float4 layerLUT = fogFalloffColorLayer0;
+#endif
+            BlendAdditionalFogLayer(fogColor, fogAlpha, fogFalloffDataLayer1.falloff, layerLUT, precisionColor, precisionColorInverse);
         }
 
         fogAlpha *= fogWeight;
@@ -506,26 +505,13 @@ float4 EvaluateFogPerPixel(float3 positionWS, float3 positionVS, float2 position
     if (_FogIsAdditionalLayerEnabled)
     {
         FogFalloffData fogFalloffDataLayer1 = EvaluateFogFalloffData(positionWS, _WorldSpaceCameraPos, positionVS, _FogFalloffModeLayer1, _FogHeightFalloffMirroredLayer1 == 1, _FogDistanceScaleBiasLayer1, _FogFalloffCurvePowerLayer1);
-        float fogAlphaLayer1 = _FogColorLayer1.a * fogFalloffDataLayer1.falloff * lerp(1.0f, fogFalloffColorLayer0.a, _FogColorLUTWeight.y);
-
-        float3 fogColorLayer1 = floor(_FogColorLayer1.rgb * lerp(float3(1.0f, 1.0f, 1.0f), fogFalloffColorLayer0.rgb, _FogColorLUTWeight.y) * precisionColor.rgb + 0.5f) * precisionColorInverse;
-        fogColorLayer1 = SRGBToLinear(fogColorLayer1);
-        fogColorLayer1 *= fogAlphaLayer1;
-
-        // Blend between fog layer0 and fog layer1 with "over" blend mode:
-        // We store final fogColor as most-multiplied, rather than premultiplied.
-        // This is necessary because we want to perform alpha discretization once, post alpha blending.
-        // In order to do this, we need to compute the blend ratio between the two colors.
-        // Pre-multiplied blend example:
-        // fogColor = fogColor * (1.0f - fogAlphaLayer1) + fogColorLayer1;
-        float fogColorWeight0 = fogAlpha * (1.0f - fogAlphaLayer1);
-        float fogColorWeight1 = fogAlphaLayer1;
-        float fogColorWeightTotal = fogColorWeight0 + fogColorWeight1;
-        float fogColorNormalization = (fogColorWeightTotal > 1e-5f) ? (1.0f / fogColorWeightTotal) : 0.0f;
-        fogColor = (fogColor * fogColorWeight0 + fogColorLayer1 * fogColorWeight1) * fogColorNormalization;
-
-        // Apply over blend mode to alpha channel.
-        fogAlpha = fogAlpha * (1.0f - fogAlphaLayer1) + fogAlphaLayer1;
+        // Only the 2D LUT depends on layer-specific distance and height.
+#if defined(_FOG_COLOR_LUT_MODE_TEXTURE2D_DISTANCE_AND_HEIGHT)
+        float4 layerLUT = EvaluateFogFalloffColorPerPixel(fogFalloffDataLayer1);
+#else
+        float4 layerLUT = fogFalloffColorLayer0;
+#endif
+        BlendAdditionalFogLayer(fogColor, fogAlpha, fogFalloffDataLayer1.falloff, layerLUT, precisionColor, precisionColorInverse);
     }
 
     fogAlpha *= fogWeight;
@@ -541,7 +527,6 @@ float4 ApplyFogToColor(float4 fog, float4 color)
 #if defined(_FOG_ON)
     if (_FogBlendMode == PSX_FOG_BLEND_MODE_OVER)
     {
-        // fogColor has premultiplied alpha.
         color.rgb = lerp(color.rgb, fog.rgb, fog.a);
     }
     else if (_FogBlendMode == PSX_FOG_BLEND_MODE_ADDITIVE)
@@ -554,7 +539,6 @@ float4 ApplyFogToColor(float4 fog, float4 color)
     }
     else if (_FogBlendMode == PSX_FOG_BLEND_MODE_MULTIPLY)
     {
-        // fogColor has premultiplied alpha.
         color.rgb *= lerp(float3(1.0f, 1.0f, 1.0f), fog.rgb, fog.a);
     }
 #endif

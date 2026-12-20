@@ -84,6 +84,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                     return;
                 }
 
+                int localBakeLights = 0;
                 for (int i = 0, lightIter = 0; i < cullingResults.visibleLights.Length && lightIter < dynamicLightsMaxCount; ++i)
                 {
                     VisibleLight light = cullingResults.visibleLights[i];
@@ -98,6 +99,9 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                             out m_AdditionalLightSpotDirections[lightIter],
                             out m_AdditionalLightOcclusionProbeChannels[lightIter]
                         );
+                        // Directional lights use zw for the probe key. Only punctual lights use z as a bake flag.
+                        if (m_AdditionalLightPositions[lightIter].w != 0f && m_AdditionalLightOcclusionProbeChannels[lightIter].z != 0f)
+                            localBakeLights++;
                         lightIter++;
                     }
                 }
@@ -108,7 +112,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                 cmd.SetGlobalVectorArray(PSXShaderIDs._AdditionalLightsSpotDir, m_AdditionalLightSpotDirections);
                 cmd.SetGlobalVectorArray(PSXShaderIDs._AdditionalLightOcclusionProbeChannel, m_AdditionalLightOcclusionProbeChannels);
 
-                cmd.SetGlobalVector(PSXShaderIDs._AdditionalLightsCount, new Vector4(dynamicLightsMaxPerObjectCount, 0.0f, 0.0f, 0.0f));
+                cmd.SetGlobalVector(PSXShaderIDs._AdditionalLightsCount, new Vector4(dynamicLightsMaxPerObjectCount, localBakeLights, 0.0f, 0.0f));
 
                 // Turn on Shadow Mask sampling globally if we encountered a mixed light set to ShadowMask.
                 CoreUtils.SetKeyword(cmd, PSXShaderKeywords.k_LIGHTMAP_SHADOW_MASK, m_MixedLightingSetup == MixedLightingSetup.ShadowMask);
@@ -217,30 +221,8 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
             // Directional Light attenuation is initialize so distance attenuation always be 1.0
             if (lightData.lightType != LightType.Directional)
             {
-                // Light attenuation in universal matches the unity vanilla one.
-                // attenuation = 1.0 / distanceToLightSqr
-                // We offer two different smoothing factors.
-                // The smoothing factors make sure that the light intensity is zero at the light range limit.
-                // The first smoothing factor is a linear fade starting at 80 % of the light range.
-                // smoothFactor = (lightRangeSqr - distanceToLightSqr) / (lightRangeSqr - fadeStartDistanceSqr)
-                // We rewrite smoothFactor to be able to pre compute the constant terms below and apply the smooth factor
-                // with one MAD instruction
-                // smoothFactor =  distanceSqr * (1.0 / (fadeDistanceSqr - lightRangeSqr)) + (-lightRangeSqr / (fadeDistanceSqr - lightRangeSqr)
-                //                 distanceSqr *           oneOverFadeRangeSqr             +              lightRangeSqrOverFadeRangeSqr
-
-                // The other smoothing factor matches the one used in the Unity lightmapper but is slower than the linear one.
-                // smoothFactor = (1.0 - saturate((distanceSqr * 1.0 / lightrangeSqr)^2))^2
-                float lightRangeSqr = lightData.range * lightData.range;
-                float fadeStartDistanceSqr = 0.8f * 0.8f * lightRangeSqr;
-                float fadeRangeSqr = (fadeStartDistanceSqr - lightRangeSqr);
-                float oneOverFadeRangeSqr = 1.0f / fadeRangeSqr;
-                float lightRangeSqrOverFadeRangeSqr = -lightRangeSqr / fadeRangeSqr;
-                float oneOverLightRangeSqr = 1.0f / Mathf.Max(0.0001f, lightData.range * lightData.range);
-
-                // On mobile and Nintendo Switch: Use the faster linear smoothing factor (SHADER_HINT_NICE_QUALITY).
-                // On other devices: Use the smoothing factor that matches the GI.
-                lightAttenuation.x = Application.isMobilePlatform || SystemInfo.graphicsDeviceType == GraphicsDeviceType.Switch ? oneOverFadeRangeSqr : oneOverLightRangeSqr;
-                lightAttenuation.y = lightRangeSqrOverFadeRangeSqr;
+                // DistanceAttenuation uses the smooth inverse-square curve on every platform.
+                lightAttenuation.x = 1.0f / Mathf.Max(0.0001f, lightData.range * lightData.range);
             }
 
             if (lightData.lightType == LightType.Spot)
