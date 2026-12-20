@@ -67,6 +67,15 @@ Add these overrides to the volume profile under **HauntedPS1**. Turn on **Is Ena
 - **PSX Bloom** — Start with threshold and intensity, then tune radius. Use a fixed **Reference Height** for a consistent glow as render resolution changes. Set it to zero to size the bloom buffers from the current render resolution. For glowing PSXLit materials, set an HDR emission colour and increase **Emission Strength** in the bloom override.
 - **PSX Colour Grading** — Adjust exposure, contrast, saturation, temperature, tint and lift/gamma/gain. For a lookup table, use a horizontal 2D strip with width equal to height squared, such as 1024 × 32. **LUT Strength** controls its contribution.
 
+## Local distortion
+
+With PSX quality enabled, add **HauntedPS1 → PSX Distortion** to a quad or billboard particle system. Give it a single material using **HauntedPSX/Local Distortion**. Use full 0–1 UVs and vertex alpha for fading.
+
+- **Heat Haze** animates automatically. Adjust speed and frequency for rising air.
+- **Shockwave** works on a camera-facing, unrotated billboard. Grow it with Size over Lifetime and fade it with Color over Lifetime. Width controls the band as a fraction of its radius.
+
+Displacement uses raster pixels. All active surfaces share one scene copy per camera after world transparents and before bloom, grading and UI. Opaque depth hides occluded fragments. Overlapping surfaces sample the same image in registration order. Disable the component to opt out. Empty particle systems and surfaces outside the camera frustum do not request a copy.
+
 ## Credits and licence
 
 Original pipeline by [Nicholas Brancaccio (pastasfuture)](https://pastasfuture.itch.io/) and the HauntedPS1 community. See the [MIT licence](LICENSE) for attribution and redistribution terms.
