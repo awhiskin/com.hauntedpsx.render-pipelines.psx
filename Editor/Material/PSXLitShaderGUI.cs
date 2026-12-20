@@ -8,11 +8,18 @@ namespace HauntedPSX.RenderPipelines.PSX.Editor
     internal class PSXLitShaderGUI : BaseShaderGUI
     {
         MaterialProperty bloomEmission;
+        MaterialProperty glossMask, specular, specularColor, specularStrength, specularPower, reflectionStrength;
 
         // collect properties from the material properties
         public override void FindProperties(MaterialProperty[] properties)
         {
             base.FindProperties(properties);
+            glossMask = FindProperty("_GlossMask", properties, false);
+            specular = FindProperty("_Specular", properties, false);
+            specularColor = FindProperty("_SpecularColor", properties, false);
+            specularStrength = FindProperty("_SpecularStrength", properties, false);
+            specularPower = FindProperty("_SpecularPower", properties, false);
+            reflectionStrength = FindProperty("_ReflectionStrength", properties, false);
             bloomEmission = FindProperty("_BloomEmission", properties, false);
         }
 
@@ -44,7 +51,24 @@ namespace HauntedPSX.RenderPipelines.PSX.Editor
             if (bloomEmission != null)
                 materialEditor.ShaderProperty(bloomEmission, new GUIContent("Bloom Emission",
                     "Extra HDR glow from the emission map, or the sprite colour for effects without a map. Zero disables it."));
+            if (glossMask != null)
+                materialEditor.TexturePropertySingleLine(new GUIContent("Gloss Mask (R/G)",
+                    "Linear texture using base UVs. Red controls highlights, green controls reflections. White enables full strength."), glossMask);
+            if (specular != null)
+            {
+                materialEditor.ShaderProperty(specular, new GUIContent("Specular Highlights",
+                    "Per-pixel highlights from dynamic lights. Disabled on scene lightmaps."));
+                using (new EditorGUI.DisabledScope(specular.floatValue == 0))
+                {
+                    materialEditor.ShaderProperty(specularColor, specularColor.displayName);
+                    materialEditor.ShaderProperty(specularStrength, specularStrength.displayName);
+                    materialEditor.ShaderProperty(specularPower, new GUIContent("Highlight Power", "Higher values give smaller, sharper highlights."));
+                }
+            }
             DrawReflectionProperties(material);
+            if (reflectionStrength != null)
+                using (new EditorGUI.DisabledScope(reflectionProp.floatValue == 0))
+                    materialEditor.ShaderProperty(reflectionStrength, reflectionStrength.displayName);
             PSXMaterialUtils.DrawTileOffset(materialEditor, mainTexProp);
         }
 

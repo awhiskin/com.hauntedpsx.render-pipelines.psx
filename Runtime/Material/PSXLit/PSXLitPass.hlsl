@@ -186,14 +186,40 @@ half4 LitPassFragment(Varyings i, FRONT_FACE_TYPE cullFace : FRONT_FACE_SEMANTIC
     color.rgb += emission;
 #endif
 
+#if defined(_REFLECTION_ON) || (defined(_SPECULAR_ON) && defined(_LIGHTING_DYNAMIC_ON))
+    float2 glossMask = SAMPLE_TEXTURE2D(_GlossMask, sampler_GlossMask, uvColor).rg;
+    float3 V = normalize(i.positionWS - _WorldSpaceCameraPos);
+    float3 R = reflect(V, normalWS);
+#endif
+
+#if defined(_SPECULAR_ON) && defined(_LIGHTING_DYNAMIC_ON)
+    // Phong highlights stay per pixel even when diffuse is Gouraud shaded.
+    if (_LightingIsEnabled > 0.5f && _UseSceneLightmap <= 0.5f)
+    {
+        half4 shadowMask = 1.0h;
+    #if defined(LIGHTMAP_SHADOW_MASK)
+        shadowMask = SampleShadowMask(i.lightmapUV);
+    #endif
+        float3 highlights = 0.0f;
+        uint lightCount = GetAdditionalLightsCount();
+        for (uint index = 0u; index < lightCount; ++index)
+        {
+            Light light = GetAdditionalLight(index, i.positionWS, shadowMask);
+            float lobe = pow(saturate(dot(R, light.direction)), _SpecularPower);
+            highlights += light.color * light.distanceAttenuation * saturate(dot(normalWS, light.direction)) * lobe;
+        }
+        highlights *= SRGBToLinear(_SpecularColor.rgb) * (_DynamicLightingMultiplier * _SpecularStrength * glossMask.r);
+        color.rgb += ApplyAlphaBlendTransformToEmission(highlights, color.a);
+    }
+#endif
+
 #if defined(_REFLECTION_ON)
     float3 reflection = _ReflectionColor.rgb * SAMPLE_TEXTURE2D(_ReflectionTexture, sampler_ReflectionTexture, uvColor).rgb;
     reflection = ApplyPrecisionColorToColorSRGB(float4(reflection, 0.0f), precisionColor, precisionColorInverse).rgb;
     reflection = SRGBToLinear(reflection);
     reflection = ApplyAlphaBlendTransformToEmission(reflection, color.a);
 
-    float3 V = normalize(i.positionWS - _WorldSpaceCameraPos);
-    float3 R = reflect(V, normalWS);
+    float reflectionWeight = saturate(glossMask.g * _ReflectionStrength);
     float3 reflectionDirection = EvaluateReflectionDirectionMode(_ReflectionDirectionMode, R, normalWS, V);
     float4 reflectionCubemap = SAMPLE_TEXTURECUBE(_ReflectionCubemap, sampler_ReflectionCubemap, reflectionDirection);
     reflectionCubemap.rgb *= reflectionCubemap.a;
@@ -205,17 +231,17 @@ half4 LitPassFragment(Varyings i, FRONT_FACE_TYPE cullFace : FRONT_FACE_SEMANTIC
     if (_ReflectionBlendMode == 0)
     {
         // Additive
-        color.rgb += reflection;
+        color.rgb += reflection * reflectionWeight;
     }
     else if (_ReflectionBlendMode == 1)
     {
         // Subtractive
-        color.rgb = max(0.0f, color.rgb - reflection);
+        color.rgb = max(0.0f, color.rgb - reflection * reflectionWeight);
     }
     else if (_ReflectionBlendMode == 2)
     {
         // Multiply
-        color.rgb *= reflection;
+        color.rgb *= lerp(1.0f, reflection, reflectionWeight);
     }
 
 #endif

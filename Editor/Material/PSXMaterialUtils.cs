@@ -450,6 +450,8 @@ namespace HauntedPSX.RenderPipelines.PSX.Editor
             SetupMaterialBlendMode(material);
             SetupMaterialFogKeyword(material);
             SetupMaterialReflectionKeyword(material);
+            if (material.HasProperty("_Specular"))
+                CoreUtils.SetKeyword(material, "_SPECULAR_ON", material.GetFloat("_Specular") > 0.5f);
             SetupMaterialEmissionKeyword(material);
             SetupDoubleSidedKeyword(material);
             SetupLodRequiresAdjustmentKeyword(material);
