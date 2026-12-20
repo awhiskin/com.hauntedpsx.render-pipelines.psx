@@ -16,6 +16,8 @@ TEXTURE2D(_EmissionTexture);
 SAMPLER(sampler_EmissionTexture);
 float3 _EmissionColor;
 float _EmissionBakedMultiplier;
+float _BloomEmission;
+float _SrcBlend;
 float _AlphaClippingDitherIsEnabled;
 float4 _AlphaClippingScaleBiasMinMax;
 float _AffineTextureWarpingWeight;

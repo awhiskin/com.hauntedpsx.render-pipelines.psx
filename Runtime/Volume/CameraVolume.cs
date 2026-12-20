@@ -16,7 +16,8 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
             FreeBleedPixelPerfect,
             LockedFitPixelPerfect,
             LockedFit,
-            Native
+            Native,
+            Anamorphic
         };
 
         [Serializable]
@@ -31,6 +32,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
         public CameraAspectModeParameter aspectMode = new CameraAspectModeParameter(CameraAspectMode.FreeBleedPixelPerfect); 
         public ClampedIntParameter targetRasterizationResolutionWidth = new ClampedIntParameter(256, 1, 4096);
         public ClampedIntParameter targetRasterizationResolutionHeight = new ClampedIntParameter(224, 1, 4096);
+        public BoolParameter bilinearMipmaps = new BoolParameter(false);
         public BoolParameter isDepthBufferEnabled = new BoolParameter(true);
         public BoolParameter isClearDepthAfterBackgroundEnabled = new BoolParameter(true);
         public BoolParameter isClearDepthBeforeUIEnabled = new BoolParameter(true);

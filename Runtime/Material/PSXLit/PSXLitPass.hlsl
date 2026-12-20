@@ -40,6 +40,14 @@ Varyings LitPassVertex(Attributes v)
     Varyings o;
     ZERO_INITIALIZE(Varyings, o);
     UNITY_TRANSFER_INSTANCE_ID(v, o);
+#if defined(PSX_EMISSION_PASS)
+    // Collapse non-participants outside the clip volume before fetching textures.
+    if (_BloomEmission <= 0.0)
+    {
+        o.vertex = float4(2, 2, 2, 1);
+        return o;
+    }
+#endif
 
     float3 objectPositionWS = TransformObjectToWorld(float3(0.0f, 0.0f, 0.0f));
     float3 objectPositionVS = TransformWorldToView(objectPositionWS);
@@ -111,6 +119,26 @@ half4 LitPassFragment(Varyings i, FRONT_FACE_TYPE cullFace : FRONT_FACE_SEMANTIC
     if (_PSXDecalPass == PSX_DECAL_DEPTH) return 0.0;
 #endif
 
+#if defined(PSX_EMISSION_PASS)
+    // Opaque surfaces contribute their authored emission only. Additive FX use
+    // the animated sprite texture, particle colour and source blend coverage.
+    float3 energy = 0;
+#if defined(_EMISSION)
+    energy = _EmissionColor * SampleTextureWithFilterMode(TEXTURE2D_ARGS(_EmissionTexture, sampler_EmissionTexture), uvColor, texelSizeLod, lod).rgb;
+    energy = ApplyVertexColorPerPixelEmission(energy, i.color, interpolatorNormalization);
+#else
+    energy = color.rgb;
+#endif
+    if (_SrcBlend == 5.0) energy *= saturate(color.a); // BlendMode.SrcAlpha
+#if defined(_FOG_ON)
+    float3 fogPrecision, inversePrecision;
+    ApplyPrecisionColorOverride(fogPrecision, inversePrecision, _PrecisionColor.rgb, _PrecisionColorInverse.rgb,
+        _PrecisionColor.w, _PrecisionColorInverse.w, _PrecisionColorOverrideMode, _PrecisionColorOverrideParameters);
+    float4 fog = EvaluateFogPerPixel(i.positionWS, i.positionVS, positionSS, i.fog, interpolatorNormalization, _FogWeight, fogPrecision, inversePrecision);
+    energy *= saturate(1.0 - fog.a);
+#endif
+    return half4(max(energy, 0.0) * _BloomEmission, 0);
+#else
 #if defined(SCENESELECTIONPASS)
     // We use depth prepass for scene selection in the editor, this code allow to output the outline correctly
     return float4(_ObjectId, _PassValue, 1.0, 1.0);
@@ -223,6 +251,7 @@ half4 LitPassFragment(Varyings i, FRONT_FACE_TYPE cullFace : FRONT_FACE_SEMANTIC
 
     color.rgb *= visibility;
     return (half4)color;
+#endif // PSX_EMISSION_PASS
 }
 
 #endif
