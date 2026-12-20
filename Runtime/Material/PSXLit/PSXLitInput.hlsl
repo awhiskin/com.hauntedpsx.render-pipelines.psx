@@ -20,6 +20,7 @@ float4 _MainColor;
 TEXTURE2D(_SceneLightmap);
 SAMPLER(sampler_SceneLightmap);
 float _UseSceneLightmap;
+float _ReceiveBakeLights;
 float4 _VertexProbeLighting;
 float4 _VertexProbeParams;
 TEXTURE2D(_EmissionTexture);

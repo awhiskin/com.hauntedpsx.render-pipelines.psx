@@ -281,6 +281,15 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                 lightOcclusionProbeChannel.z = key.x;
                 lightOcclusionProbeChannel.w = key.y;
             }
+            // Local lights have no sun key. Reserve z for eligibility over custom bakes.
+            else if (lightData.lightType == LightType.Point || lightData.lightType == LightType.Spot)
+            {
+                var mode = light.bakingOutput.lightmapBakeType;
+#if UNITY_EDITOR
+                mode = light.lightmapBakeType;
+#endif
+                lightOcclusionProbeChannel.z = mode == LightmapBakeType.Mixed || mode == LightmapBakeType.Baked ? 0f : 1f;
+            }
             lightOcclusionProbeChannel.x = occlusionProbeChannel;
             lightOcclusionProbeChannel.y = occlusionProbeChannel == -1 ? 1f : light.shadowStrength;
 

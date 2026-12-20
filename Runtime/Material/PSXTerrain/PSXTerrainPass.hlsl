@@ -39,6 +39,7 @@ void ClipHoles(float2 uv)
 TEXTURE2D(_BakedLightingTex);
 SAMPLER(sampler_BakedLightingTex);
 float _UseBakedLightingTex;
+float _ReceiveBakeLights;
 
 struct Attributes
 {
@@ -415,7 +416,10 @@ half4 TerrainLitPassFrag(Varyings i) : SV_TARGET
         if (_LightingIsEnabled > 0.5f)
         {
             float3 baked = SAMPLE_TEXTURE2D(_BakedLightingTex, sampler_BakedLightingTex, uv).rgb;
-            color.rgb *= ApplyLightingClampModeToLighting(baked * _VertexColorLightingMultiplier);
+            float3 lighting = baked * _VertexColorLightingMultiplier;
+            if (_ReceiveBakeLights > 0.5f)
+                lighting += BakeLocalLighting(i.positionWS, normalWS);
+            color.rgb *= ApplyLightingClampModeToLighting(lighting);
         }
     }
     else

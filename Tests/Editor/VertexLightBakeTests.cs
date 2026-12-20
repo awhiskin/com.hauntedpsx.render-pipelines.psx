@@ -433,12 +433,14 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting.Tests
                 baker.bounces = 0;
                 Assert.IsTrue(EditorSceneManager.SaveScene(scene, folder + "/Test.unity"));
 
+                baker.receiveLocalLights = false;
                 VertexLightBakeAssets.Bake(baker, true);
-                var first = CheckBinding(cube);
+                var first = CheckBinding(cube, false);
                 var mesh = first.GetComponent<MeshFilter>().sharedMesh;
                 var texture = first.Lightmap;
+                baker.receiveLocalLights = true;
                 VertexLightBakeAssets.Bake(baker);
-                var second = CheckBinding(cube);
+                var second = CheckBinding(cube, true);
                 Assert.AreEqual(mesh, second.GetComponent<MeshFilter>().sharedMesh);
                 Assert.AreEqual(texture, second.Lightmap);
             }
@@ -450,13 +452,14 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting.Tests
             }
         }
 
-        static VertexLitProxy CheckBinding(GameObject cube)
+        static VertexLitProxy CheckBinding(GameObject cube, bool localLights)
         {
             var proxy = cube.GetComponentInChildren<VertexLitProxy>();
             Assert.IsTrue(proxy && proxy.Lightmap && proxy.GetComponent<MeshFilter>().sharedMesh);
             var block = new MaterialPropertyBlock();
             proxy.GetComponent<MeshRenderer>().GetPropertyBlock(block);
             Assert.AreEqual(1f, block.GetFloat("_UseSceneLightmap"));
+            Assert.AreEqual(localLights, block.GetFloat("_ReceiveBakeLights") > 0.5f);
             Assert.AreEqual(proxy.Lightmap, block.GetTexture("_SceneLightmap"));
             return proxy;
         }

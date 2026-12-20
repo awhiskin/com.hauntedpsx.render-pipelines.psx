@@ -52,6 +52,7 @@ Add **Rendering → HPSXRP → Vertex Light Baker** to one parent of static mesh
 - **Bake** writes vertex colours by default. Use dedicated materials because this mode changes shared lighting flags. ProBuilder is optional. Its meshes can use grid-cut render copies for finer shading.
 - **Bake Lightmaps** writes a bilinear UV2 lightmap per renderer on a render copy. Set the target texels per metre and bake again. Each sheet is at most 1024 × 1024. Source geometry, UV0 and collision stay intact.
 - Both modes bake enabled terrain in the scene to its own texture. Use a separate terrain material for each terrain. **Bake Probes** also stores ambient light and sun visibility for moving receivers.
+- **Receive Local Lights** adds realtime point and spot lights per pixel over mesh and terrain bakes. It defaults on. Bake again after changing it or to upgrade existing vertex-colour materials. The Lighting volume controls dynamic intensity and light limits. Directional lights, including the Mixed sun, stay out of this contribution.
 - **Preview Bake** replaces the current bake at reduced quality. **Clear** removes the scene bake and restores the original renderers.
 
 Inspector bakes run in the background. Follow the current stage in the inspector or Unity's Progress window. Cancel before editing the scene. The previous lighting stays visible until the new data is applied. Mesh unwrapping, Unity object access and the final asset swap still require the editor thread.
