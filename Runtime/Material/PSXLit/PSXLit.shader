@@ -6,6 +6,11 @@
         [HideInInspector][PerRendererData] _UseSceneLightmap("Use baked mesh lighting", Float) = 0
         [HideInInspector] _VertexProbeLighting("Ambient RGB and sun visibility", Vector) = (0,0,0,1)
         [HideInInspector] _VertexProbeParams("Probe blend and sun key", Vector) = (0,0,0,0)
+        [Enum(Off,0,Mesh UV,1,World Triplanar,2)] _DetailMapping("Detail Mapping", Float) = 0
+        _DetailTex("Greyscale Detail", 2D) = "gray" {}
+        _DetailContrast("Detail Contrast", Range(0, 1)) = 0.25
+        _DetailFadeStart("Detail Fade Start", Float) = 10
+        _DetailFadeEnd("Detail Fade End", Float) = 30
         _MainTex("MainTex", 2D) = "white" {}
         _MainColor("MainColor", Color) = (1,1,1,1)
         _BloomEmission("Bloom emission", Range(0, 12)) = 0
