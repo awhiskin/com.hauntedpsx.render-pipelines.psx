@@ -45,6 +45,17 @@ Enable **Reflection** and assign a cubemap. The existing **Reflection Map** tint
 
 Both effects use **Gloss Mask (R/G)** with the base texture UVs. Import it with sRGB disabled. Paint red for highlights, green for reflections, yellow for both and black for matte areas. An empty mask gives both effects full coverage. Each effect has its own switch and both start off.
 
+## PS2 framebuffer output
+
+Enable PSX quality, add **HauntedPS1 → PS2 Output** and override **Is Enabled**. The effect runs on the final framebuffer including any HUD drawn into it. The disabled path keeps the original point blit. For a 448-line picture, set CameraVolume to **Anamorphic**, 640 × 448.
+
+- **Interlaced / Field** reads alternating rows of the full buffer. **Frame** reads every row on each field. For Frame, supply a field-height buffer such as 640 × 224. These names follow SMODE2.FFMD in the [GS User’s Manual, chapter 5](https://www.scribd.com/document/784545197/GS-Users-Manual). Frame mode leaves projection jitter and generation of new field images to the application.
+- **Merge Circuits** follows [PS2SDK libgraph](https://github.com/ps2dev/ps2sdk/blob/master/ee/graph/src/graph_mode.c#L244-L315). Two reads from the same image start one row apart. **Circuit Alpha** weights the first row by ALP/255 and the next by (255−ALP)/255. The default 112 comes from that library. The shorter second circuit returns black below its image. Turn off Interlaced to inspect the merge on all rows, or turn off Merge Circuits to see individual fields without filtering.
+- **Field Timing** samples the [nominal NTSC or PAL clock](https://www.itu.int/dms_pubrec/itu-r/rec/bt/R-REC-BT.470-5-199802-S%21%21PDF-E.pdf#page=2) at Unity frame time. Hold Even or Hold Odd freezes the parity. The shader linearly reconstructs missing lines from the current field (bob) for progressive displays. Unity can only present one field per render. Slow rendering can skip fields or repeatedly show the same parity.
+- Host scaling, horizontal softness and colour bleed are optional display effects and default to zero. CameraVolume still controls aspect and resolution. This implementation models active image readout, with no analogue encoding, blanking intervals or independent scanout device.
+
+When updating an older profile, replace the previous Flicker Filter override with Merge Circuits and Circuit Alpha. Clear any previous display-processing overrides to isolate the GS merge.
+
 ## Static lighting in Unity 6
 
 Add **Rendering → HPSXRP → Vertex Light Baker** to one parent of static meshes in a saved scene. Use **PSX/PSXLit** for those meshes, **PSX/PSXTerrain** for terrain, and a scene-specific global volume profile with lighting enabled. Assign a sky in the Sky volume or choose Unity Ambient. Set the lights to Baked or Mixed.

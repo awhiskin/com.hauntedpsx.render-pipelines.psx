@@ -59,50 +59,84 @@ Shader "Hidden/HauntedPS1/FinalBlit"
             : float4(0.0, 0.0, 0.0, 1.0);
     }
 
-    // Parameters are in source pixels, independently of presentation aspect.
-    float4 _PS2Output; // upscale smoothing, flicker, horizontal softness, colour bleed
-    float _PS2Field;   // -1 progressive, otherwise source row parity
+    float4 _PS2Output; // host smoothing, PMODE.ALP / 255, softness, bleed
+    float2 _PS2Field;  // parity (-1 progressive), SMODE2.FFMD
 
-    float4 ReadOutput(float2 pixel)
+    // The pipeline stores the top of the image at the high end of the active
+    // texture range. GS DBY increases downwards from that top edge.
+    float4 ReadCircuit(float x, float row)
     {
-        float2 uv = ClampRasterizationRTUV(pixel * _ScreenSizeRasterizationRTScaled.zw);
+        float2 uv = float2(x, _ScreenSizeRasterization.y - row - 0.5) * _ScreenSizeRasterizationRTScaled.zw;
+        uv = ClampRasterizationRTUV(uv);
         return SAMPLE_TEXTURE2D_LOD(_FrameBufferTexture, s_linear_clamp_sampler, uv, 0);
     }
 
-    float4 FilterOutput(float2 pixel)
+    float4 MergeCircuits(float x, float row)
     {
-        float4 center = ReadOutput(pixel);
-        float3 vertical = ReadOutput(pixel - float2(0, 1)).rgb + ReadOutput(pixel + float2(0, 1)).rgb;
-        float3 horizontal = ReadOutput(pixel - float2(1, 0)).rgb + ReadOutput(pixel + float2(1, 0)).rgb;
-        float3 rgb = center.rgb + 0.25 * (_PS2Output.y * (vertical - 2 * center.rgb)
-                                       + _PS2Output.z * (horizontal - 2 * center.rgb));
+        float4 rc1 = ReadCircuit(x, row);
+        // PS2SDK graph_set_framebuffer_filtered uses DBY+1 and a shorter
+        // DISPLAY2. Outside RC2 the GS selects BGCOLOR (black here).
+        if (_PS2Output.y < 1.0)
+        {
+            float3 rc2 = row + 1 < _ScreenSizeRasterization.y ? ReadCircuit(x, row + 1).rgb : 0;
+            rc1.rgb = lerp(rc2, rc1.rgb, _PS2Output.y);
+        }
+        return rc1;
+    }
 
-        // Diffuse only the chroma difference so bleed preserves fine text contrast.
-        float3 delta = 0.5 * horizontal - rgb;
-        float luma = dot(delta, float3(0.299, 0.587, 0.114));
-        return float4(saturate(rgb + _PS2Output.w * (delta - luma)), center.a);
+    float4 PresentField(float x, float scanLine)
+    {
+        float last = _ScreenSizeRasterization.y - 1;
+        if (_PS2Field.x < 0)
+        {
+            scanLine = clamp(scanLine, 0, last);
+            float row = floor(scanLine);
+            float4 color = MergeCircuits(x, row);
+            if (_PS2Output.x > 0)
+                color = lerp(color, MergeCircuits(x, min(row + 1, last)), frac(scanLine));
+            return color;
+        }
+
+        // GS manual §5, Interlace Read. FIELD skips rows, FRAME consumes
+        // every row of a field-sized buffer. Bob only after merging each pair.
+        bool frame = _PS2Field.y > 0;
+        float first = frame ? 0 : min(_PS2Field.x, last);
+        float stride = frame ? 1 : 2;
+        float end = floor((last - first) / stride);
+        float index = clamp((scanLine - _PS2Field.x) * 0.5, 0, end);
+        float row = first + stride * floor(index);
+        return lerp(MergeCircuits(x, row), MergeCircuits(x, min(row + stride, last)), frac(index));
     }
 
     float4 FragmentPS2(Varyings input) : SV_Target0
     {
         UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
+        if (!ComputeRasterizationRTUVIsInBounds(input.uvFramebuffer))
+            return float4(0, 0, 0, 1);
+
         float2 uv = input.uvFramebuffer;
         if (ShouldFlipY())
             uv = ComputeRasterizationRTUVFlipVerticallyInBounds(uv);
-        if (!ComputeRasterizationRTUVIsInBounds(uv))
-            return float4(0, 0, 0, 1);
-
         float2 pixel = uv * _ScreenSizeRasterizationRTScaled.xy;
-        pixel = lerp(floor(pixel) + 0.5, pixel, _PS2Output.x);
-        if (_PS2Field < 0)
-            return FilterOutput(pixel);
+        pixel.y = _ScreenSizeRasterization.y - pixel.y;
+        if (_PS2Field.x >= 0 && _PS2Field.y > 0)
+            pixel.y *= 2;
+        // At fractional scales (e.g. 448 to 720) an entire display row can
+        // land on a texel boundary. Resolve interpolation noise consistently.
+        float2 nearest = floor(pixel + 0.000244140625) + 0.5;
+        pixel = lerp(nearest, pixel, _PS2Output.x);
+        float scanLine = pixel.y - 0.5;
+        float4 color = PresentField(pixel.x, scanLine);
 
-        // Bob deinterlace. Clamp to rows belonging to this field, even at odd heights.
-        float last = _RasterizationRTScaledMaxSSAndUV.y - 1;
-        float first = min(_PS2Field, last);
-        float row = clamp((pixel.y - 0.5 - first) * 0.5, 0, floor((last - first) * 0.5));
-        pixel.y = first + 2 * floor(row) + 0.5;
-        return lerp(FilterOutput(pixel), FilterOutput(pixel + float2(0, 2)), frac(row));
+        // Optional display effects, separate from GS scanout.
+        if (_PS2Output.z + _PS2Output.w > 0)
+        {
+            float3 delta = 0.5 * (PresentField(pixel.x - 1, scanLine).rgb
+                                 + PresentField(pixel.x + 1, scanLine).rgb) - color.rgb;
+            float luma = dot(delta, float3(0.299, 0.587, 0.114));
+            color.rgb = saturate(color.rgb + 0.5 * _PS2Output.z * delta + _PS2Output.w * (delta - luma));
+        }
+        return color;
     }
     ENDHLSL
 

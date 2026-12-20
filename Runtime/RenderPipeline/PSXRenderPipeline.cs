@@ -402,9 +402,15 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
             bool filter = output && output.isEnabled.value;
             if (filter)
             {
+                int alpha = output.mergeCircuits.value ? output.circuitAlpha.value : 255;
                 cmd.SetGlobalVector(OutputFilter, new Vector4(output.upscaleSmoothing.value,
-                    output.flickerFilter.value, output.horizontalSoftness.value, output.colourBleed.value));
-                cmd.SetGlobalFloat(OutputField, output.interlaced.value ? (Time.frameCount & 1) : -1);
+                    alpha / 255f, output.horizontalSoftness.value, output.colourBleed.value));
+
+                // All cameras in a frame sample the same unscaled video clock.
+                int parity = PS2OutputVolume.FieldParity(output.fieldTiming.value, Time.unscaledTimeAsDouble);
+                bool frameRead = output.readMode.value == PS2OutputVolume.ReadMode.Frame;
+                cmd.SetGlobalVector(OutputField, new Vector4(output.interlaced.value ? parity : -1,
+                    frameRead ? 1 : 0, 0, 0));
             }
             // Select exactly one pass. DrawFullScreenQuad draws all material passes.
             cmd.DrawMesh(fullscreenMesh, Matrix4x4.identity, finalBlitMaterial, 0, filter ? 1 : 0);
