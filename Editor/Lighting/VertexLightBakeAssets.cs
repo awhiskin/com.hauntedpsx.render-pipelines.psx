@@ -192,6 +192,32 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting.Editor
         {
             // No yields during the swap. The old scene stays lit while preparing the new assets.
             var dirty = new HashSet<Object>();
+            // Keep the file IDs referenced by the last saved scene on a lightmap rebake.
+            // Match by renderer, since multiple instances can share both a name and a mesh.
+            var retained = new HashSet<Object>();
+            foreach (var m in result.meshes)
+            {
+                if (m.lightmapSize == 0 || !m.renderer.TryGetComponent<VertexLitMesh>(out var lit) ||
+                    !lit.proxy || !lit.proxy.TryGetComponent<VertexLitProxy>(out var previous) ||
+                    !previous.Lightmap || !lit.proxy.TryGetComponent<MeshFilter>(out var filter) ||
+                    !filter.sharedMesh || AssetDatabase.GetAssetPath(previous.Lightmap) != path ||
+                    AssetDatabase.GetAssetPath(filter.sharedMesh) != path ||
+                    retained.Contains(previous.Lightmap) || retained.Contains(filter.sharedMesh)) continue;
+
+                var oldMesh = filter.sharedMesh;
+                var oldTexture = previous.Lightmap;
+                EditorUtility.CopySerialized(m.source, oldMesh);
+                EditorUtility.CopySerialized(textures[m.renderer], oldTexture);
+                oldTexture.Apply(false, false);
+                EditorUtility.SetDirty(oldMesh);
+                EditorUtility.SetDirty(oldTexture);
+                retained.Add(oldMesh);
+                retained.Add(oldTexture);
+                Object.DestroyImmediate(m.source);
+                Object.DestroyImmediate(textures[m.renderer]);
+                m.source = oldMesh;
+                textures[m.renderer] = oldTexture;
+            }
             Restore(scene);
             if (data == null)
             {
@@ -202,7 +228,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting.Editor
             {
                 // Preserve the main asset GUID when switching modes.
                 foreach (var asset in AssetDatabase.LoadAllAssetsAtPath(path))
-                    if (asset != null && asset != data) Object.DestroyImmediate(asset, true);
+                    if (asset != null && asset != data && !retained.Contains(asset)) Object.DestroyImmediate(asset, true);
             }
             data.probes = result.probes;
             EditorUtility.SetDirty(data);
@@ -211,14 +237,15 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting.Editor
             PrefabUtility.RecordPrefabInstancePropertyModifications(baker);
             EditorUtility.SetDirty(baker);
 
+            var lightmapped = new List<VertexLitProxy>();
             var materials = new HashSet<Material>();
             foreach (var m in result.meshes)
             {
                 if (m.lightmapSize > 0)
                 {
                     var texture = textures[m.renderer];
-                    AssetDatabase.AddObjectToAsset(texture, data);
-                    AddProxy(m, null, data, texture);
+                    if (!retained.Contains(texture)) AssetDatabase.AddObjectToAsset(texture, data);
+                    lightmapped.Add(AddProxy(m, null, data, texture));
                     continue;
                 }
                 var colours = new Color32[m.lighting.Length];
@@ -267,6 +294,9 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting.Editor
             int volumes = SetUpVolumes(scene, baker.overbright, dirty);
             AssetDatabase.SaveAssetIfDirty(data);
             foreach (var asset in dirty) AssetDatabase.SaveAssetIfDirty(asset);
+            // Importing the asset can invalidate the texture handle in a property block
+            // while leaving its enable flag set. Bind again after all imports finish.
+            foreach (var proxy in lightmapped) proxy.SetLightmap(proxy.Lightmap);
             EditorSceneManager.MarkSceneDirty(scene);
 
             if (result.probes != null)
@@ -382,7 +412,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting.Editor
         /// Draws the unwrapped or grid-cut copy from a child in place of its own renderer, which is switched
         /// off. (ProBuilder puts its own mesh back in the MeshFilter whenever the object loads, so the copy can't go there.)
         /// </summary>
-        static void AddProxy(VertexLightBake.MeshLighting m, Color32[] colours, VertexLightingData data, Texture2D lightmap = null)
+        static VertexLitProxy AddProxy(VertexLightBake.MeshLighting m, Color32[] colours, VertexLightingData data, Texture2D lightmap = null)
         {
             var renderer = m.renderer;
             var mesh = m.source;
@@ -390,7 +420,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting.Editor
             mesh.name = renderer.name + suffix;
             if (colours != null) mesh.colors32 = colours;
             mesh.UploadMeshData(false);
-            AssetDatabase.AddObjectToAsset(mesh, data);
+            if (!EditorUtility.IsPersistent(mesh)) AssetDatabase.AddObjectToAsset(mesh, data);
 
             var go = new GameObject(renderer.name + suffix) { layer = renderer.gameObject.layer };
             go.transform.SetParent(renderer.transform, false);
@@ -412,6 +442,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting.Editor
             lit.proxy = go;
             lit.sourceHash = MeshHash(renderer.GetComponent<MeshFilter>().sharedMesh);
             PrefabUtility.RecordPrefabInstancePropertyModifications(lit);
+            return proxy;
         }
 
         // An async continuation can run outside Unity's normal editor callback window.

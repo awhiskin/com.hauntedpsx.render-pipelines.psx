@@ -1,3 +1,5 @@
+using UnityEditor;
+using UnityEditor.SceneManagement;
 using System.Collections.Generic;
 using NUnit.Framework;
 using UnityEngine;
@@ -410,6 +412,53 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting.Tests
             _baker.bounces = 2;
             float with = LightingOf(Bake(), _box)[bottom].r;
             Assert.Greater(with, without + 0.05f, "sunlit ground reflects up onto the box");
+        }
+    }
+    public class LightmapAssetTests
+    {
+        [Test]
+        public void RebakeBindsImportedTextureAndKeepsSavedMeshAndLightmapReferences()
+        {
+            var folder = "Assets/LightmapTest_" + System.Guid.NewGuid().ToString("N");
+            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            AssetDatabase.CreateFolder("Assets", System.IO.Path.GetFileName(folder));
+            var material = new Material(Shader.Find("PSX/PSXLit"));
+            try
+            {
+                var cube = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                cube.GetComponent<MeshRenderer>().sharedMaterial = material;
+                var baker = cube.AddComponent<VertexLightBaker>();
+                baker.bakeLightmaps = true;
+                baker.skySource = VertexLightBaker.SkySource.UnityAmbient;
+                baker.bounces = 0;
+                Assert.IsTrue(EditorSceneManager.SaveScene(scene, folder + "/Test.unity"));
+
+                VertexLightBakeAssets.Bake(baker, true);
+                var first = CheckBinding(cube);
+                var mesh = first.GetComponent<MeshFilter>().sharedMesh;
+                var texture = first.Lightmap;
+                VertexLightBakeAssets.Bake(baker);
+                var second = CheckBinding(cube);
+                Assert.AreEqual(mesh, second.GetComponent<MeshFilter>().sharedMesh);
+                Assert.AreEqual(texture, second.Lightmap);
+            }
+            finally
+            {
+                EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+                Object.DestroyImmediate(material);
+                AssetDatabase.DeleteAsset(folder);
+            }
+        }
+
+        static VertexLitProxy CheckBinding(GameObject cube)
+        {
+            var proxy = cube.GetComponentInChildren<VertexLitProxy>();
+            Assert.IsTrue(proxy && proxy.Lightmap && proxy.GetComponent<MeshFilter>().sharedMesh);
+            var block = new MaterialPropertyBlock();
+            proxy.GetComponent<MeshRenderer>().GetPropertyBlock(block);
+            Assert.AreEqual(1f, block.GetFloat("_UseSceneLightmap"));
+            Assert.AreEqual(proxy.Lightmap, block.GetTexture("_SceneLightmap"));
+            return proxy;
         }
     }
 }
