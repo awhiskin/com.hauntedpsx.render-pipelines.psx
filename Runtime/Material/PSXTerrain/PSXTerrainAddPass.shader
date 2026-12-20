@@ -2,6 +2,8 @@ Shader "Hidden/PSX/PSXTerrain (Add Pass)"
 {
     Properties
     {
+        [HideInInspector][NoScaleOffset] _BakedLightingTex("Baked terrain lighting", 2D) = "black" {}
+        [HideInInspector] _UseBakedLightingTex("Use baked terrain lighting", Float) = 0
         // Layer count is passed down to guide height-blend enable/disable, due
         // to the fact that heigh-based blend will be broken with multipass.
         [HideInInspector] [PerRendererData] _NumLayersCount ("Total Layer Count", Float) = 1.0

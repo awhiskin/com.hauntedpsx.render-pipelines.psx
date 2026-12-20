@@ -1,0 +1,17 @@
+{
+    "name": "com.hauntedpsx.render-pipelines.psx.Lighting.Editor",
+    "references": [
+        "com.hauntedpsx.render-pipelines.psx.Runtime",
+        "com.hauntedpsx.render-pipelines.psx.Editor",
+        "Unity.RenderPipelines.Core.Runtime",
+        "Unity.Mathematics",
+        "Unity.Burst",
+        "Unity.Collections"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "defineConstraints": [
+        "UNITY_6000_0_OR_NEWER"
+    ]
+}

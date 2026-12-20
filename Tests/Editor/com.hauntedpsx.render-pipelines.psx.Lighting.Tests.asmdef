@@ -1,0 +1,22 @@
+{
+    "name": "com.hauntedpsx.render-pipelines.psx.Lighting.Tests",
+    "references": [
+        "com.hauntedpsx.render-pipelines.psx.Runtime",
+        "com.hauntedpsx.render-pipelines.psx.Editor",
+        "Unity.RenderPipelines.Core.Runtime",
+        "Unity.Mathematics",
+        "Unity.Burst",
+        "Unity.Collections",
+        "com.hauntedpsx.render-pipelines.psx.Lighting.Editor"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "defineConstraints": [
+        "UNITY_6000_0_OR_NEWER"
+    ],
+    "optionalUnityReferences": [
+        "TestAssemblies"
+    ],
+    "autoReferenced": false
+}

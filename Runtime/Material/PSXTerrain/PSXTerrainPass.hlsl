@@ -36,6 +36,10 @@ void ClipHoles(float2 uv)
 }
 #endif
 
+TEXTURE2D(_BakedLightingTex);
+SAMPLER(sampler_BakedLightingTex);
+float _UseBakedLightingTex;
+
 struct Attributes
 {
     float4 positionOS : POSITION;
@@ -406,9 +410,19 @@ half4 TerrainLitPassFrag(Varyings i) : SV_TARGET
         return color;
     }
 
-    float3 lighting = EvaluateLightingPerPixel(i.positionWS, normalWS, i.lighting, uvMainAndLM.zw);
-    lighting = ApplyLightingClampModeToLighting(lighting);
-    color = ApplyLightingToColor(lighting, color);
+    if (_UseBakedLightingTex > 0.5f)
+    {
+        if (_LightingIsEnabled > 0.5f)
+        {
+            float3 baked = SAMPLE_TEXTURE2D(_BakedLightingTex, sampler_BakedLightingTex, uv).rgb;
+            color.rgb *= ApplyLightingClampModeToLighting(baked * _VertexColorLightingMultiplier);
+        }
+    }
+    else
+    {
+        float3 lighting = EvaluateLightingPerPixel(i.positionWS, normalWS, i.lighting, uvMainAndLM.zw);
+        color = ApplyLightingToColor(ApplyLightingClampModeToLighting(lighting), color);
+    }
 
     float4 fog = EvaluateFogPerPixel(i.positionWS, i.positionVS, positionSS, i.fog, _FogWeight, precisionColor, precisionColorInverse);
     color = ApplyFogToColorSplatmap(color, fog, positionSS);
