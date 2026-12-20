@@ -343,14 +343,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                     context.ExecuteCommandBuffer(cmd);
                     CommandBufferPool.Release(cmd);
 
-                    // Layers the decals ignore are drawn after them: they aren't in the depth the decals project onto yet,
-                    // so a decal lands on whatever is behind them and they then draw over it.
-                    int decalIgnoreLayers = m_Asset.decalIgnoreLayers.value & camera.cullingMask;
-                    bool splitForDecals = decalIgnoreLayers != 0 && PSXDecalSystem.decals.Count > 0;
-                    DrawMainOpaque(context, camera, ref cullingResults, splitForDecals ? camera.cullingMask & ~decalIgnoreLayers : camera.cullingMask);
-                    DrawDecals(context, camera, rasterizationDepthStencilRT);
-                    if (splitForDecals)
-                        DrawMainOpaque(context, camera, ref cullingResults, decalIgnoreLayers);
+                    DrawOpaqueWithDecals(context, camera, ref cullingResults, rasterizationRT, rasterizationDepthStencilRT);
                     DrawMainTransparent(context, camera, ref cullingResults);
 
                     cmd = CommandBufferPool.Get(PSXStringConstants.s_CommandBufferRenderPreUIOverlayStr);
@@ -1694,76 +1687,98 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
             DrawTransparent(context, camera, PSXRenderQueue.k_RenderQueue_MainTransparent, ref cullingResults);
         }
 
-        static void DrawDecals(ScriptableRenderContext context, Camera camera, RTHandle rasterizationDepthStencilRT)
+        // Each pixel stores the ordered decal operations as surface * scale + offset.
+        // Both targets use the same hardware blend state. The offset must be signed for subtraction.
+        static readonly RenderTargetIdentifier[] s_DecalTargets =
         {
-            if (rasterizationDepthStencilRT == null) return;
+            new RenderTargetIdentifier(PSXShaderIDs._PSXDecalScale),
+            new RenderTargetIdentifier(PSXShaderIDs._PSXDecalOffset)
+        };
+        static readonly Color[] s_DecalClearColors = { Color.white, Color.clear };
+        readonly List<PSXDecalProjector> m_VisibleDecals = new List<PSXDecalProjector>();
+        readonly Plane[] m_DecalFrustum = new Plane[6];
 
+        void DrawOpaqueWithDecals(ScriptableRenderContext context, Camera camera, ref CullingResults cullingResults,
+            RTHandle color, RTHandle depth)
+        {
             var decals = PSXDecalSystem.decals;
-            if (decals.Count == 0) return;
-
-            int depthWidth = rasterizationDepthStencilRT.rt.width;
-            int depthHeight = rasterizationDepthStencilRT.rt.height;
-
-            var cmd = CommandBufferPool.Get(PSXStringConstants.s_CommandBufferRenderDecalsStr);
-            using (new ProfilingScope(cmd, PSXProfilingSamplers.s_DrawDecals))
+            const GraphicsFormat format = GraphicsFormat.R16G16B16A16_SFloat;
+            int ignored = m_Asset.decalIgnoreLayers.value & camera.cullingMask;
+            int receivers = camera.cullingMask & ~ignored;
+            m_VisibleDecals.Clear();
+            if (depth != null && receivers != 0 && decals.Count > 0 && SystemInfo.supportedRenderTargetCount >= 2 &&
+                SystemInfo.IsFormatSupported(format, GraphicsFormatUsage.Blend))
             {
-                int depthCopyID = Shader.PropertyToID("_PSXDecalDepthCopyTemp");
-                RenderTextureDescriptor depthCopyDesc = new RenderTextureDescriptor(depthWidth, depthHeight, GraphicsFormat.R32_SFloat, 0);
-                depthCopyDesc.sRGB = false;
-                cmd.GetTemporaryRT(depthCopyID, depthCopyDesc, FilterMode.Point);
-
-                if (SystemInfo.copyTextureSupport.HasFlag(CopyTextureSupport.DifferentTypes))
-                {
-                    cmd.CopyTexture(rasterizationDepthStencilRT.rt, 0, 0, depthCopyID, 0, 0);
-                }
-                else
-                {
-                    cmd.ReleaseTemporaryRT(depthCopyID);
-                    CommandBufferPool.Release(cmd);
-                    return;
-                }
-
-                cmd.SetGlobalTexture(PSXShaderIDs._PSXDecalDepthTexture, depthCopyID);
-                cmd.SetGlobalVector(PSXShaderIDs._PSXDecalDepthTextureSize, new Vector4(depthWidth, depthHeight, 1.0f / depthWidth, 1.0f / depthHeight));
-
-                Matrix4x4 viewMatrix = camera.worldToCameraMatrix;
-                Matrix4x4 projMatrix = GL.GetGPUProjectionMatrix(camera.projectionMatrix, true);
-                Matrix4x4 vpMatrix = projMatrix * viewMatrix;
-                Matrix4x4 invVP = vpMatrix.inverse;
-                cmd.SetGlobalMatrix(PSXShaderIDs._PSXDecalInvVP, invVP);
-
-                Plane[] frustumPlanes = GeometryUtility.CalculateFrustumPlanes(camera);
-
+                GeometryUtility.CalculateFrustumPlanes(camera, m_DecalFrustum);
                 Vector3 cameraPos = camera.transform.position;
-
                 for (int i = 0; i < decals.Count; i++)
                 {
                     var decal = decals[i];
-                    if (decal == null || decal.material == null || decal.cubeMesh == null) continue;
-                    if (!decal.gameObject.activeInHierarchy) continue;
-
+                    if (!decal || !decal.isActiveAndEnabled || !decal.material || !decal.cubeMesh) continue;
                     float distance = Vector3.Distance(cameraPos, decal.transform.position);
                     if (distance > decal.drawDistance) continue;
+                    var bounds = TransformBounds(decal.GetDrawMatrix(), decal.cubeMesh.bounds);
+                    if (!GeometryUtility.TestPlanesAABB(m_DecalFrustum, bounds)) continue;
 
-                    Matrix4x4 drawMatrix = decal.GetDrawMatrix();
-                    Bounds worldBounds = TransformBounds(drawMatrix, decal.cubeMesh.bounds);
-                    if (!GeometryUtility.TestPlanesAABB(frustumPlanes, worldBounds)) continue;
-
-                    float distanceFade = 1f;
-                    float fadeStart = decal.drawDistance * decal.startFade;
-                    if (distance > fadeStart && decal.drawDistance > fadeStart)
-                    {
-                        distanceFade = 1f - (distance - fadeStart) / (decal.drawDistance - fadeStart);
-                    }
-
-                    decal.SetupPropertyBlock(distanceFade);
-                    cmd.DrawMesh(decal.cubeMesh, drawMatrix, decal.material, 0, 0, decal.GetPropertyBlock());
+                    float start = decal.drawDistance * decal.startFade;
+                    float fade = distance > start ? (decal.drawDistance - distance) / (decal.drawDistance - start) : 1f;
+                    if (decal.opacity * fade <= 0f) continue;
+                    decal.SetupPropertyBlock(fade);
+                    m_VisibleDecals.Add(decal);
                 }
-
-                cmd.ReleaseTemporaryRT(depthCopyID);
             }
+
+            if (m_VisibleDecals.Count == 0)
+            {
+                DrawMainOpaque(context, camera, ref cullingResults, camera.cullingMask);
+                return;
+            }
+
+            // Reuse the forward pass up to alpha clipping for exactly the same snapped
+            // positions, terrain holes and cutouts as the colour pass.
+            var cmd = CommandBufferPool.Get(PSXStringConstants.s_CommandBufferRenderDecalsStr);
+            var desc = new RenderTextureDescriptor(color.rt.width, color.rt.height, format, 0);
+            cmd.GetTemporaryRT(PSXShaderIDs._PSXDecalScale, desc, FilterMode.Point);
+            cmd.GetTemporaryRT(PSXShaderIDs._PSXDecalOffset, desc, FilterMode.Point);
+            cmd.SetRenderTarget(s_DecalTargets[0], RenderBufferLoadAction.DontCare, RenderBufferStoreAction.DontCare,
+                depth.rt, RenderBufferLoadAction.Load, RenderBufferStoreAction.Store);
+            SetViewport(cmd, color);
+            cmd.SetGlobalInt(PSXShaderIDs._PSXDecalPass, 1);
+            context.ExecuteCommandBuffer(cmd);
+            cmd.Clear();
+            DrawMainOpaque(context, camera, ref cullingResults, receivers);
+
+            using (new ProfilingScope(cmd, PSXProfilingSamplers.s_DrawDecals))
+            {
+                // Use the first target's empty depth attachment. BuiltinRenderTextureType.None
+                // can constrain the MRT viewport to the backbuffer size on Metal.
+                cmd.SetRenderTarget(s_DecalTargets, s_DecalTargets[0]);
+                cmd.ClearRenderTarget(RTClearFlags.Color, s_DecalClearColors, 1f, 0);
+                SetViewport(cmd, color);
+                cmd.SetGlobalTexture(PSXShaderIDs._PSXDecalDepthTexture, depth.rt, RenderTextureSubElement.Depth);
+                var vp = GL.GetGPUProjectionMatrix(camera.projectionMatrix, true) * camera.worldToCameraMatrix;
+                cmd.SetGlobalMatrix(PSXShaderIDs._PSXDecalInvVP, vp.inverse);
+                foreach (var decal in m_VisibleDecals)
+                    cmd.DrawMesh(decal.cubeMesh, decal.GetDrawMatrix(), decal.material, 0, 0, decal.GetPropertyBlock());
+            }
+            cmd.SetRenderTarget(color.rt, depth.rt);
+            SetViewport(cmd, color);
+            cmd.SetGlobalTexture(PSXShaderIDs._PSXDecalScale, s_DecalTargets[0]);
+            cmd.SetGlobalTexture(PSXShaderIDs._PSXDecalOffset, s_DecalTargets[1]);
+            cmd.SetGlobalInt(PSXShaderIDs._PSXDecalPass, 2);
+            context.ExecuteCommandBuffer(cmd);
+            cmd.Clear();
+            DrawMainOpaque(context, camera, ref cullingResults, receivers);
+
+            cmd.SetGlobalInt(PSXShaderIDs._PSXDecalPass, 0);
+            cmd.ReleaseTemporaryRT(PSXShaderIDs._PSXDecalScale);
+            cmd.ReleaseTemporaryRT(PSXShaderIDs._PSXDecalOffset);
             context.ExecuteCommandBuffer(cmd);
             CommandBufferPool.Release(cmd);
+
+            // Excluded objects still occlude the marked surface, but never receive its decals.
+            if (ignored != 0)
+                DrawMainOpaque(context, camera, ref cullingResults, ignored);
         }
 
         static Bounds TransformBounds(Transform transform, Bounds localBounds)

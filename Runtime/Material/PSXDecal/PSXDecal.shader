@@ -15,7 +15,6 @@ Shader "PSX/PSXDecal"
         Tags { "RenderType" = "PSXDecal" "Queue" = "Geometry+1" }
 
         // PSXDecal pass: projects decal texture onto reconstructed world position from depth.
-        // Force-reimport tag: rev2
         Pass
         {
             Name "PSXDecal"

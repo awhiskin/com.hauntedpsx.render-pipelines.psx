@@ -436,6 +436,29 @@ float4 ApplyLightingToColor(float3 lighting, float4 color)
     return color;
 }
 
+// Active only for main opaque receivers. The same forward shader supplies
+// depth so snapped vertices and alpha-tested silhouettes match exactly.
+int _PSXDecalPass;
+#define PSX_DECAL_DEPTH 1
+#define PSX_DECAL_RECEIVE 2
+TEXTURE2D(_PSXDecalScale);
+TEXTURE2D(_PSXDecalOffset);
+
+float3 ApplyDecals(float3 color, float2 positionSS)
+{
+    if (_PSXDecalPass != PSX_DECAL_RECEIVE) return color;
+
+    uint2 pixel = uint2(positionSS);
+    float3 scale = LOAD_TEXTURE2D(_PSXDecalScale, pixel).rgb;
+    float3 offset = LOAD_TEXTURE2D(_PSXDecalOffset, pixel).rgb;
+    // Terrain add passes contribute more ground colour, but the base pass
+    // already supplied the decal's independent colour exactly once.
+#ifdef TERRAIN_SPLAT_ADDPASS
+    offset = 0.0;
+#endif
+    return max(0.0, color * scale + offset);
+}
+
 #if !defined(_FOG_ON)
 #define _FOG_EVALUATION_MODE_DISABLED
 #elif (defined(_SHADING_EVALUATION_MODE_PER_VERTEX) || defined(_SHADING_EVALUATION_MODE_PER_OBJECT)) && !defined(_FOG_EVALUATION_MODE_FORCE_PER_PIXEL)

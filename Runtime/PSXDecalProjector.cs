@@ -24,6 +24,8 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
         static readonly int s_SrcBlendID = Shader.PropertyToID("_SrcBlend");
         static readonly int s_DstBlendID = Shader.PropertyToID("_DstBlend");
         static readonly int s_BlendOpID = Shader.PropertyToID("_BlendOp");
+        static readonly int s_VertexProbeLightingID = Shader.PropertyToID("_VertexProbeLighting");
+        static readonly int s_VertexProbeParamsID = Shader.PropertyToID("_VertexProbeParams");
         const string k_MultiplyKeyword = "_DECAL_MULTIPLY";
         const string k_DitherKeyword = "_DECAL_DITHER";
         const string k_LitKeyword = "_DECAL_LIT";
@@ -250,6 +252,11 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
 
             if (lit)
             {
+                // Always write both values. Pooled decals can move outside the probe grid.
+                var probe = PSXDecalSystem.SampleVertexProbe?.Invoke(this) ?? default;
+                m_PropertyBlock.SetVector(s_VertexProbeLightingID, probe.lighting);
+                m_PropertyBlock.SetVector(s_VertexProbeParamsID, probe.parameters);
+
                 LightProbes.GetInterpolatedProbe(transform.position, null, out SphericalHarmonicsL2 sh);
                 PackSHCoefficients(sh,
                     out Vector4 SHAr, out Vector4 SHAg, out Vector4 SHAb,
@@ -307,6 +314,10 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
 
     public static class PSXDecalSystem
     {
+        // Optional scene lighting provider. RGB = ambient, A = sun visibility.
+        // Parameters match PSXLit (blend weight, two-part sun key, unused).
+        public static System.Func<PSXDecalProjector, (Vector4 lighting, Vector4 parameters)> SampleVertexProbe;
+
         static readonly System.Collections.Generic.List<PSXDecalProjector> s_Decals = new System.Collections.Generic.List<PSXDecalProjector>();
 
         public static System.Collections.Generic.IReadOnlyList<PSXDecalProjector> decals => s_Decals;

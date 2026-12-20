@@ -117,7 +117,7 @@ Light GetAdditionalPerObjectLight(int perObjectLightIndex, float3 positionWS, ha
     if (attenuation > 1e-3h)
     {
         half visibility = AdditionalLightShadow(shadowMask, occlusionProbeChannels);
-#if defined(PSX_LIT_INPUT) && defined(_LIGHTING_BAKED_ON) && !defined(LIGHTMAP_ON)
+#if defined(_DECAL_LIT) || (defined(PSX_LIT_INPUT) && defined(_LIGHTING_BAKED_ON) && !defined(LIGHTMAP_ON))
         if (lightPositionWS.w == 0 && all(occlusionProbeChannels.zw == _VertexProbeParams.yz))
             visibility = lerp(visibility, _VertexProbeLighting.a, _VertexProbeParams.x);
 #endif

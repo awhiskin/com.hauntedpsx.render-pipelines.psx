@@ -114,6 +114,7 @@ GrassVaryings WavingGrassVert(GrassAttributes v)
 
     o.vertex = ApplyPrecisionGeometryToPositionCS(vertexInput.positionWS, vertexInput.positionVS, o.vertex, precisionGeometryOverrideMode, precisionGeometryOverrideParameters);
     o.uvw = ApplyAffineTextureWarpingToUVW(v.uv, vertexInput.positionCS.w, affineTextureWarpingWeight);
+    if (_PSXDecalPass == PSX_DECAL_DEPTH) return o;
     o.lighting = EvaluateLightingPerVertex(vertexInput.objectPositionWS, vertexInput.positionWS, o.normalWS, vertexColor, o.lightmapUV, o.uvw.z);
     o.fog = EvaluateFogPerVertex(vertexInput.objectPositionWS, vertexInput.objectPositionVS, vertexInput.positionWS, vertexInput.positionVS, o.uvw.z, fogWeight, _PrecisionColor.rgb, _PrecisionColorInverse.rgb);
 
@@ -154,6 +155,7 @@ GrassVaryings WavingGrassBillboardVert(GrassAttributes v)
 
     o.vertex = ApplyPrecisionGeometryToPositionCS(vertexInput.positionWS, vertexInput.positionVS, o.vertex, precisionGeometryOverrideMode, precisionGeometryOverrideParameters);
     o.uvw = ApplyAffineTextureWarpingToUVW(v.uv, vertexInput.positionCS.w, affineTextureWarpingWeight);
+    if (_PSXDecalPass == PSX_DECAL_DEPTH) return o;
     // o.lighting = EvaluateLightingPerVertex(vertexInput.objectPositionWS, vertexInput.positionWS, o.normalWS, vertexColor, o.lightmapUV, o.uvw.z);
     o.fog = EvaluateFogPerVertex(vertexInput.objectPositionWS, vertexInput.objectPositionVS, vertexInput.positionWS, vertexInput.positionVS, o.uvw.z, fogWeight, _PrecisionColor.rgb, _PrecisionColorInverse.rgb);
 
@@ -200,9 +202,13 @@ half4 LitPassFragmentGrass(GrassVaryings i) : SV_Target
     clip((alphaForClipping > alphaClippingDither) ? 1.0f : -1.0f);
 #endif
 
+    if (_PSXDecalPass == PSX_DECAL_DEPTH) return 0.0;
+
     if (!_IsPSXQualityEnabled)
     {
         // TODO: Handle premultiply alpha case here?
+        if (_PSXDecalPass == PSX_DECAL_RECEIVE)
+            color.rgb = LinearToSRGB(ApplyDecals(SRGBToLinear(color.rgb), positionSS));
         return color;
     }
 
@@ -219,6 +225,7 @@ half4 LitPassFragmentGrass(GrassVaryings i) : SV_Target
     // for now we simply hardcode this at full strength, which should be a reasonable default.
     // TODO: Figure out the best way to expose these to the user.
     const float fogWeight = 1.0f;
+    color.rgb = ApplyDecals(color.rgb, positionSS);
     float4 fog = EvaluateFogPerPixel(i.positionWS, i.positionVS, positionSS, i.fog, interpolatorNormalization, fogWeight, _PrecisionColor.rgb, _PrecisionColorInverse.rgb);
 
     color = ApplyFogToColor(fog, color);

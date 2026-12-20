@@ -187,9 +187,9 @@ void SplatmapMix(
 }
 
 #endif
-float4 ApplyFogToColorSplatmap(float4 color, float4 fog)
+float4 ApplyFogToColorSplatmap(float4 color, float4 fog, float2 positionSS)
 {
-    color.rgb *= color.a;
+    color.rgb = ApplyDecals(color.rgb * color.a, positionSS);
 
     #ifdef TERRAIN_SPLAT_ADDPASS
         // Add pass needs to handle transparency from additive blending.
@@ -281,6 +281,7 @@ Varyings TerrainLitPassVert(Attributes v)
     // PSX Standard Material Transforms:
     o.vertex = ApplyPrecisionGeometryToPositionCS(vertexPositionInputs.positionWS, vertexPositionInputs.positionVS, vertexPositionInputs.positionCS, _PrecisionGeometryOverrideMode, _PrecisionGeometryOverrideParameters);
     o.uvw = ApplyAffineTextureWarpingToUVW(v.uv, o.vertex.w, _AffineTextureWarpingWeight);
+    if (_PSXDecalPass == PSX_DECAL_DEPTH) return o;
 
     float3 precisionColor;
     float3 precisionColorInverse;
@@ -312,6 +313,14 @@ half4 TerrainLitPassFrag(Varyings i) : SV_TARGET
 
     float2 uv = i.uvw.xy * interpolatorNormalization;
     float4 uvMainAndLM = float4(uv, uv * unity_LightmapST.xy + unity_LightmapST.zw);
+
+    if (_PSXDecalPass == PSX_DECAL_DEPTH)
+    {
+#ifdef _ALPHATEST_ON
+        ClipHoles(uvMainAndLM.xy);
+#endif
+        return 0.0;
+    }
 
     // Need to compute UVs and LOD before ClipHoles() because we rely on DDX and DDY calls
     // which have undefined behavior after clip() calls.
@@ -399,6 +408,8 @@ half4 TerrainLitPassFrag(Varyings i) : SV_TARGET
 
     if (!_IsPSXQualityEnabled)
     {
+        if (_PSXDecalPass == PSX_DECAL_RECEIVE)
+            color.rgb = LinearToSRGB(ApplyDecals(SRGBToLinear(color.rgb), positionSS));
         return color;
     }
 
@@ -407,7 +418,7 @@ half4 TerrainLitPassFrag(Varyings i) : SV_TARGET
     color = ApplyLightingToColor(lighting, color);
 
     float4 fog = EvaluateFogPerPixel(i.positionWS, i.positionVS, positionSS, i.fog, interpolatorNormalization, _FogWeight, precisionColor, precisionColorInverse);
-    color = ApplyFogToColorSplatmap(color, fog);
+    color = ApplyFogToColorSplatmap(color, fog, positionSS);
 
 #ifndef _OUTPUT_HDR
 #if !defined(_ALPHAMODULATE_ON)

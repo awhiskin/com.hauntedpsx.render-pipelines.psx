@@ -5,6 +5,8 @@
 #include "Packages/com.hauntedpsx.render-pipelines.psx/Runtime/ShaderLibrary/ShaderFunctions.hlsl"
 
 #ifdef _DECAL_LIT
+float4 _VertexProbeLighting;
+float4 _VertexProbeParams;
 #include "Packages/com.hauntedpsx.render-pipelines.psx/Runtime/ShaderLibrary/DynamicLighting.hlsl"
 #include "Packages/com.hauntedpsx.render-pipelines.psx/Runtime/ShaderLibrary/BakedLighting.hlsl"
 
@@ -32,8 +34,6 @@ half3 EvaluateDecalDynamicLighting(float3 positionWS, half3 normalWS, half4 shad
 #endif
 
 TEXTURE2D(_PSXDecalDepthTexture);
-SAMPLER(sampler_PSXDecalDepthTexture);
-float4 _PSXDecalDepthTextureSize;
 float4x4 _PSXDecalInvVP;
 
 TEXTURE2D(_PSXDecalTexture);
@@ -70,12 +70,19 @@ Varyings DecalPassVertex(Attributes v)
     return o;
 }
 
-half4 DecalPassFragment(Varyings i) : SV_Target
+// Hardware blending composes scale and offset in projector order. Starting
+// from (1, 0), each receiver can evaluate the entire stack before its own fog.
+struct DecalOutput
+{
+    half4 scale : SV_Target0;
+    half4 offset : SV_Target1;
+};
+
+DecalOutput DecalPassFragment(Varyings i)
 {
     UNITY_SETUP_INSTANCE_ID(i);
 
-    float2 depthUV = i.positionCS.xy * _PSXDecalDepthTextureSize.zw;
-    float rawDepth = SAMPLE_TEXTURE2D(_PSXDecalDepthTexture, sampler_PSXDecalDepthTexture, depthUV).r;
+    float rawDepth = LOAD_TEXTURE2D(_PSXDecalDepthTexture, uint2(i.positionCS.xy)).r;
 
     #if UNITY_REVERSED_Z
         clip(rawDepth - 0.0001);
@@ -117,15 +124,12 @@ half4 DecalPassFragment(Varyings i) : SV_Target
     float angleFade = _PSXDecalNormalFadeAngle > 0.0 ? saturate(angleCos / _PSXDecalNormalFadeAngle) : 1.0;
     decalColor.a *= angleFade;
 
-    // Bake opacity into alpha so dither halftone and multiply intensity both respect it.
-    decalColor.a *= _PSXDecalOpacity;
-
-    // Alpha clipping: soft band when dither enabled, hard threshold at midpoint when not.
-    // Matches PSXLit's _ALPHATEST_ON path with _AlphaClippingScaleBiasMinMax.
+    // Dither coverage follows opacity. A hard cutoff keeps the same silhouette
+    // while the lifetime and distance fades reduce the surviving pixels' alpha.
     float alphaClippingDither;
     float alphaForClipping;
 #ifdef _DECAL_DITHER
-    ComputeAndFetchAlphaClippingParameters(alphaClippingDither, alphaForClipping, decalColor.a, i.positionCS.xy, 1.0, _PSXDecalAlphaClippingScaleBiasMinMax);
+    ComputeAndFetchAlphaClippingParameters(alphaClippingDither, alphaForClipping, decalColor.a * _PSXDecalOpacity, i.positionCS.xy, 1.0, _PSXDecalAlphaClippingScaleBiasMinMax);
 #else
     ComputeAndFetchAlphaClippingParameters(alphaClippingDither, alphaForClipping, decalColor.a, i.positionCS.xy, 0.0, _PSXDecalAlphaClippingScaleBiasMinMax);
 #endif
@@ -136,8 +140,7 @@ half4 DecalPassFragment(Varyings i) : SV_Target
     // quad facing the projector and removes per-receiver-triangle faceting.
     half3 lightingNormalWS = (half3)decalForward;
 
-    // Match PSXLit's color flow: do lighting math and the multiply alpha-modulate in linear space,
-    // then convert back to sRGB before the blend op (framebuffer is sRGB-stored in HPSXRP).
+    // The receiver consumes both targets in linear space, before tonemapping.
     decalColor.rgb = SRGBToLinear(decalColor.rgb);
 
 #ifdef _DECAL_MULTIPLY
@@ -146,14 +149,24 @@ half4 DecalPassFragment(Varyings i) : SV_Target
 #endif
 
 #ifdef _DECAL_LIT
-    half3 lighting = SampleSH(lightingNormalWS) * _BakedLightingMultiplier;
+    half3 lighting = lerp(SampleSH(lightingNormalWS), _VertexProbeLighting.rgb, _VertexProbeParams.x) * _BakedLightingMultiplier;
     lighting += EvaluateDecalDynamicLighting(positionWS, lightingNormalWS, half4(1.0, 1.0, 1.0, 1.0)) * _DynamicLightingMultiplier;
     decalColor.rgb *= lighting;
 #endif
 
-    decalColor.rgb = LinearToSRGB(decalColor.rgb);
-
-    return (half4)decalColor;
+    DecalOutput result;
+#ifdef _DECAL_MULTIPLY
+    // DstColor / Zero multiplies both parts of the previous stack.
+    decalColor.rgb = lerp(1.0, decalColor.rgb, _PSXDecalOpacity);
+    result.scale = decalColor;
+#else
+    // SrcAlpha / OneMinusSrcAlpha attenuates both parts. Add and reverse
+    // subtract use One for the destination, so only the offset changes.
+    decalColor.a *= _PSXDecalOpacity;
+    result.scale = half4(0.0, 0.0, 0.0, decalColor.a);
+#endif
+    result.offset = decalColor;
+    return result;
 }
 
 #endif

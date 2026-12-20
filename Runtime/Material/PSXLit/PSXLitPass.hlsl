@@ -61,6 +61,7 @@ Varyings LitPassVertex(Attributes v)
     o.vertex = ApplyPrecisionGeometryToPositionCS(positionWS, positionVS, o.vertex, _PrecisionGeometryOverrideMode, _PrecisionGeometryOverrideParameters, _DrawDistanceOverrideMode, _DrawDistanceOverride);
     o.uvw = ApplyAffineTextureWarpingToUVW(uv, positionCS.w, _AffineTextureWarpingWeight);
     o.color = EvaluateVertexColorPerVertex(v.color, o.uvw.z);
+    if (_PSXDecalPass == PSX_DECAL_DEPTH) return o;
     o.positionVS = positionVS; // TODO: Apply affine warping?
     o.positionWS = positionWS; // TODO: Apply affine warping?
     o.lightmapUV = v.lightmapUV.xy * unity_LightmapST.xy + unity_LightmapST.zw; // TODO: Apply affine warping?
@@ -76,6 +77,9 @@ half4 LitPassFragment(Varyings i, FRONT_FACE_TYPE cullFace : FRONT_FACE_SEMANTIC
 {
     UNITY_SETUP_INSTANCE_ID(i);
 
+#if !defined(_ALPHATEST_ON)
+    if (_PSXDecalPass == PSX_DECAL_DEPTH) return 0.0;
+#endif
     float2 positionSS = i.vertex.xy;
 
     // Remember, we multipled all interpolated vertex values by positionCS.w in order to counter contemporary hardware's perspective correct interpolation.
@@ -104,6 +108,7 @@ half4 LitPassFragment(Varyings i, FRONT_FACE_TYPE cullFace : FRONT_FACE_SEMANTIC
     float alphaForClipping;
     ComputeAndFetchAlphaClippingParameters(alphaClippingDither, alphaForClipping, color.a, positionSS, _AlphaClippingDitherIsEnabled, _AlphaClippingScaleBiasMinMax);
     clip((alphaForClipping > alphaClippingDither) ? 1.0f : -1.0f);
+    if (_PSXDecalPass == PSX_DECAL_DEPTH) return 0.0;
 #endif
 
 #if defined(SCENESELECTIONPASS)
@@ -114,6 +119,8 @@ half4 LitPassFragment(Varyings i, FRONT_FACE_TYPE cullFace : FRONT_FACE_SEMANTIC
     if (!_IsPSXQualityEnabled)
     {
         // TODO: Handle premultiply alpha case here?
+        if (_PSXDecalPass == PSX_DECAL_RECEIVE)
+            color.rgb = LinearToSRGB(ApplyDecals(SRGBToLinear(color.rgb), positionSS));
         return color;
     }
 
@@ -177,6 +184,7 @@ half4 LitPassFragment(Varyings i, FRONT_FACE_TYPE cullFace : FRONT_FACE_SEMANTIC
 
 #endif
 
+    color.rgb = ApplyDecals(color.rgb, positionSS);
     float4 fog = EvaluateFogPerPixel(i.positionWS, i.positionVS, positionSS, i.fog, interpolatorNormalization, _FogWeight, precisionColor, precisionColorInverse);
     fog.a = ApplyAlphaBlendTransformToFog(fog.a, color.a);
     // The background already contains the fog colour. Fade additive layers after
