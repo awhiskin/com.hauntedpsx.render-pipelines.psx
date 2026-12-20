@@ -20,6 +20,8 @@ float _AlphaClippingDitherIsEnabled;
 float4 _AlphaClippingScaleBiasMinMax;
 float _AffineTextureWarpingWeight;
 float _FogWeight;
+float _BlendOp;
+float _DstBlend;
 int _PrecisionGeometryOverrideMode;
 float3 _PrecisionGeometryOverrideParameters;
 int _PrecisionColorOverrideMode;

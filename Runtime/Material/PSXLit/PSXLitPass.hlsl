@@ -179,7 +179,20 @@ half4 LitPassFragment(Varyings i, FRONT_FACE_TYPE cullFace : FRONT_FACE_SEMANTIC
 
     float4 fog = EvaluateFogPerPixel(i.positionWS, i.positionVS, positionSS, i.fog, interpolatorNormalization, _FogWeight, precisionColor, precisionColorInverse);
     fog.a = ApplyAlphaBlendTransformToFog(fog.a, color.a);
-    color = ApplyFogToColor(fog, color);
+    // The background already contains the fog colour. Fade additive layers after
+    // dithering so even overlapping sprites contribute nothing in full fog.
+    float visibility = 1.0;
+#if defined(_FOG_ON)
+    if (_BlendOp == 0.0 && _DstBlend == 1.0) // BlendOp.Add, BlendMode.One
+    {
+        if (_FogBlendMode == PSX_FOG_BLEND_MODE_OVER)
+            visibility = 1.0 - fog.a;
+        else
+            color = ApplyFogToColorWithHardwareAdditiveBlend(fog, color);
+    }
+    else
+        color = ApplyFogToColor(fog, color);
+#endif
 
 #if defined(_OUTPUT_LDR)
 
@@ -200,6 +213,7 @@ half4 LitPassFragment(Varyings i, FRONT_FACE_TYPE cullFace : FRONT_FACE_SEMANTIC
     color.rgb = ComputeFramebufferDiscretization(color.rgb, positionSS, precisionColor, precisionColorInverse);
 #endif
 
+    color.rgb *= visibility;
     return (half4)color;
 }
 
