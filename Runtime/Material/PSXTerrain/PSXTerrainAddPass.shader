@@ -2,6 +2,8 @@ Shader "Hidden/PSX/PSXTerrain (Add Pass)"
 {
     Properties
     {
+        [HideInInspector][NoScaleOffset] _BakedLightingTex("Baked terrain lighting", 2D) = "black" {}
+        [HideInInspector] _UseBakedLightingTex("Use baked terrain lighting", Float) = 0
         // Layer count is passed down to guide height-blend enable/disable, due
         // to the fact that heigh-based blend will be broken with multipass.
         [HideInInspector] [PerRendererData] _NumLayersCount ("Total Layer Count", Float) = 1.0
@@ -22,10 +24,6 @@ Shader "Hidden/PSX/PSXTerrain (Add Pass)"
         [HideInInspector] _TerrainHolesTexture("Holes Map (RGB)", 2D) = "white" {}
 
         // PSX Standard Material Parameters:
-        _AffineTextureWarpingWeight("_AffineTextureWarpingWeight", Float) = 1.0
-        _PrecisionGeometryWeight("_PrecisionGeometryWeight", Float) = 1.0
-        _PrecisionGeometryOverrideMode("_PrecisionGeometryOverrideMode", Float) = 0.0
-        _PrecisionGeometryOverrideParameters("_PrecisionGeometryOverrideParameters", Vector) = (0, 0, 0, 0)
         _PrecisionColorOverrideMode("_PrecisionColorOverrideMode", Float) = 0.0
         _PrecisionColorOverrideParameters("_PrecisionColorOverrideParameters", Vector) = (0, 0, 0, 0)
         _FogWeight("_FogWeight", Float) = 1.0

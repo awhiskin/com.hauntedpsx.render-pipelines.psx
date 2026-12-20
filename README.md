@@ -1,6 +1,6 @@
 # HauntedPS1 Render Pipeline (HPSXRP)
 
-A Unity Scriptable Render Pipeline for PlayStation and Nintendo 64–style graphics. This fork of [the original HPSXRP](https://github.com/pastasfuture/com.hauntedpsx.render-pipelines.psx) adds projected decals, camera-wide texture filtering, HDR emission, bloom and colour grading.
+A Unity Scriptable Render Pipeline for PlayStation and Nintendo 64–style graphics. This fork of [the original HPSXRP](https://github.com/pastasfuture/com.hauntedpsx.render-pipelines.psx) adds PS2-style subpixel precision, static vertex and UV2 lighting, projected decals, camera-wide texture filtering, HDR emission, bloom and colour grading.
 
 **Native resolution is the default in this fork.** You can keep low-resolution textures sharp at full display resolution or lower the camera’s render resolution independently.
 
@@ -36,6 +36,19 @@ The checkbox beside each setting enables its override. Other active volumes can 
 With **Bilinear Mipmaps** forced on, **Anisotropic Filtering** defaults to **8×** and **Mip Bias** to **+0.5**. Anisotropy helps preserve detail on angled surfaces. Positive bias brings softer mip levels closer to the camera. Negative bias keeps fine detail visible farther away and can increase shimmer. Choose **Off** and **0** respectively for standard bilinear mipmapping.
 
 The filtering override affects PSXLit and terrain material sampling. It does not change texture import settings or smooth the final framebuffer.
+
+## Static lighting in Unity 6
+
+Add **Rendering → HPSXRP → Vertex Light Baker** to one parent of static meshes in a saved scene. Use **PSX/PSXLit** for those meshes, **PSX/PSXTerrain** for terrain, and a scene-specific global volume profile with lighting enabled. Assign a sky in the Sky volume or choose Unity Ambient. Set the lights to Baked or Mixed.
+
+- **Bake** writes vertex colours by default. Use dedicated materials because this mode changes shared lighting flags. ProBuilder is optional. Its meshes can use grid-cut render copies for finer shading.
+- **Bake Lightmaps** writes a bilinear UV2 lightmap per renderer on a render copy. Set the target texels per metre and bake again. Each sheet is at most 1024 × 1024. Source geometry, UV0 and collision stay intact.
+- Both modes bake enabled terrain in the scene to its own texture. Use a separate terrain material for each terrain. **Bake Probes** also stores ambient light and sun visibility for moving receivers.
+- **Preview Bake** replaces the current bake at reduced quality. **Clear** removes the scene bake and restores the original renderers.
+
+Inspector bakes run in the background. Follow the current stage in the inspector or Unity's Progress window. Cancel before editing the scene. The previous lighting stays visible until the new data is applied. Mesh unwrapping, Unity object access and the final asset swap still require the editor thread.
+
+Save the scene again after baking. Keep the generated `<scene name>/VertexLighting.asset` alongside the scene. The custom textures are independent of Unity's Lighting window. For a nonblocking editor bake await `VertexLightBakeAssets.BakeAsync(baker)`. For synchronous editor automation call `HauntedPSX.RenderPipelines.PSX.Lighting.Editor.VertexLightBakeAssets.Bake(baker)`. Runtime components and `VertexProbeGrid.Sample` are in `HauntedPSX.RenderPipelines.PSX.Lighting`.
 
 ## Project a decal
 

@@ -37,12 +37,6 @@
 #define PSX_UV_ANIMATION_MODE_PAN_SIN (2)
 #define PSX_UV_ANIMATION_MODE_FLIPBOOK (3)
 
-// Warning: These definitions must stay in sync with PrecisionGeometryOverrideMode enum.
-#define PSX_PRECISION_GEOMETRY_OVERRIDE_MODE_NONE (0)
-#define PSX_PRECISION_GEOMETRY_OVERRIDE_MODE_DISABLED (1)
-#define PSX_PRECISION_GEOMETRY_OVERRIDE_MODE_OVERRIDE (2)
-#define PSX_PRECISION_GEOMETRY_OVERRIDE_MODE_ADD (3)
-#define PSX_PRECISION_GEOMETRY_OVERRIDE_MODE_MULTIPLY (4)
 
 // Warning: These definitions must stay in sync with PrecisionColorOverrideMode enum.
 #define PSX_PRECISION_COLOR_OVERRIDE_MODE_NONE (0)
@@ -81,12 +75,9 @@ int _PSXMaterialFilterOverride;
 float _PSXMaterialMipBias;
 int _DrawDistanceFalloffMode;
 float2 _DrawDistance;
-float4 _GeometryPushbackParameters;
-float4 _PrecisionGeometry;
 float4 _PrecisionColor; // [scaleR, scaleG, scaleB, precisionColorIndexNormalized]
 float4 _PrecisionColorInverse; // [1 / scaleR, 1 / scaleG, 1 / scaleB, precisionChromaBit]
 float2 _PrecisionAlphaAndInverse;
-float _AffineTextureWarping;
 int _FogBlendMode;
 int _FogFalloffMode;
 int _FogHeightFalloffMirrored;

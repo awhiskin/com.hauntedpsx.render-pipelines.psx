@@ -2,16 +2,14 @@ Shader "Hidden/PSX/PSXTerrain (Base Pass)"
 {
     Properties
     {
+        [HideInInspector][NoScaleOffset] _BakedLightingTex("Baked terrain lighting", 2D) = "black" {}
+        [HideInInspector] _UseBakedLightingTex("Use baked terrain lighting", Float) = 0
         // used in fallback on old cards & base map
         [HideInInspector] _MainTex("BaseMap (RGB)", 2D) = "grey" {}
         [HideInInspector] _BaseColor("Main Color", Color) = (1,1,1,1)
         [HideInInspector] _TerrainHolesTexture("Holes Map (RGB)", 2D) = "white" {}
 
         // PSX Standard Material Parameters:
-        _AffineTextureWarpingWeight("_AffineTextureWarpingWeight", Float) = 1.0
-        _PrecisionGeometryWeight("_PrecisionGeometryWeight", Float) = 1.0
-        _PrecisionGeometryOverrideMode("_PrecisionGeometryOverrideMode", Float) = 0.0
-        _PrecisionGeometryOverrideParameters("_PrecisionGeometryOverrideParameters", Vector) = (0, 0, 0, 0)
         _PrecisionColorOverrideMode("_PrecisionColorOverrideMode", Float) = 0.0
         _PrecisionColorOverrideParameters("_PrecisionColorOverrideParameters", Vector) = (0, 0, 0, 0)
         _FogWeight("_FogWeight", Float) = 1.0

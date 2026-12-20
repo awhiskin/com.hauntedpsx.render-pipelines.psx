@@ -1,0 +1,464 @@
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using System.Collections.Generic;
+using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.Rendering;
+using HauntedPSX.RenderPipelines.PSX.Lighting.Editor;
+
+namespace HauntedPSX.RenderPipelines.PSX.Lighting.Tests
+{
+    public class VertexLightingMathTests
+    {
+        [Test]
+        public void PointAttenuationIsInverseSquareNearTheLightAndZeroAtItsRange()
+        {
+            Assert.AreEqual(1f / 4f, VertexLightingMath.PointAttenuation(4f, 1000f), 1e-4f);
+            Assert.AreEqual(0f, VertexLightingMath.PointAttenuation(100f, 10f), 1e-6f);
+            Assert.Less(VertexLightingMath.PointAttenuation(81f, 10f), 1f / 81f);
+        }
+
+        [Test]
+        public void SpotAttenuationIsFullInsideTheInnerAngleAndZeroOutsideTheOuter()
+        {
+            var fwd = Vector3.forward;
+            Assert.AreEqual(1f, VertexLightingMath.SpotAttenuation(fwd, fwd, 60f, 30f), 1e-4f);
+            var outside = Quaternion.Euler(0f, 40f, 0f) * fwd;
+            Assert.AreEqual(0f, VertexLightingMath.SpotAttenuation(fwd, outside, 60f, 30f), 1e-4f);
+            var between = Quaternion.Euler(0f, 22f, 0f) * fwd;
+            float a = VertexLightingMath.SpotAttenuation(fwd, between, 60f, 30f);
+            Assert.Greater(a, 0f);
+            Assert.Less(a, 1f);
+        }
+
+        [Test]
+        public void EncodeStoresLightingOverOverbrightInSrgb()
+        {
+            Assert.AreEqual(1f, VertexLightingMath.Encode(new Color(2f, 2f, 2f), 2f).r, 1e-4f);
+            Assert.AreEqual(0f, VertexLightingMath.Encode(Color.black, 2f).g, 1e-6f);
+            Assert.AreEqual(1f, VertexLightingMath.Encode(new Color(9f, 0f, 0f), 2f).r, 1e-6f, "clamped");
+            var half = VertexLightingMath.Encode(new Color(1f, 1f, 1f), 2f).b;
+            Assert.AreEqual(Mathf.LinearToGammaSpace(0.5f), half, 1e-4f);
+            // HPSXRP reads it back as SRGBToLinear(c) * multiplier.
+            Assert.AreEqual(1f, Mathf.GammaToLinearSpace(half) * 2f, 1e-3f);
+        }
+
+        [Test]
+        public void LightColourScalesLinearColourByIntensityWithLinearIntensity()
+        {
+            var white = VertexLightingMath.LightColour(Color.white, 2f, linearIntensity: true);
+            Assert.AreEqual(2f, white.r, 1e-4f, "not 2^2.2");
+            var grey = VertexLightingMath.LightColour(new Color(0.5f, 0.5f, 0.5f), 2f, linearIntensity: true);
+            Assert.AreEqual(Mathf.GammaToLinearSpace(0.5f) * 2f, grey.g, 1e-4f);
+            var gamma = VertexLightingMath.LightColour(Color.white, 2f, linearIntensity: false);
+            Assert.AreEqual(Mathf.GammaToLinearSpace(2f), gamma.b, 1e-3f);
+        }
+    }
+
+    public class VertexLightingSkyTests
+    {
+        /// <summary>A strip of six 8x8 faces, white on <paramref name="lit"/> and black elsewhere.</summary>
+        static Color[] Strip(int lit, bool across)
+        {
+            const int n = 8;
+            int w = across ? n * 6 : n, h = across ? n : n * 6;
+            var pixels = new Color[w * h];
+            for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+            {
+                int face = across ? x / n : 5 - y / n; // stacked faces run top to bottom; rows count from the bottom
+                pixels[y * w + x] = face == lit ? Color.white : Color.black;
+            }
+            return pixels;
+        }
+
+        [Test]
+        public void ReadsAHorizontalStrip()
+        {
+            var table = VertexLightingSky.FromCubeStrip(Strip(2, true), 48, 8, Quaternion.identity);
+            Assert.AreEqual(1f, VertexLightingSky.Lookup(table, Vector3.up).r, 1e-4f);
+            Assert.AreEqual(0f, VertexLightingSky.Lookup(table, Vector3.down).r, 1e-4f);
+            Assert.AreEqual(0f, VertexLightingSky.Lookup(table, Vector3.right).r, 1e-4f);
+        }
+
+        [Test]
+        public void ReadsAVerticalStrip()
+        {
+            var table = VertexLightingSky.FromCubeStrip(Strip(4, false), 8, 48, Quaternion.identity);
+            Assert.AreEqual(1f, VertexLightingSky.Lookup(table, Vector3.forward).r, 1e-4f);
+            Assert.AreEqual(0f, VertexLightingSky.Lookup(table, Vector3.back).r, 1e-4f);
+            Assert.AreEqual(0f, VertexLightingSky.Lookup(table, Vector3.up).r, 1e-4f);
+        }
+
+        [Test]
+        public void RotationTurnsTheSky()
+        {
+            var table = VertexLightingSky.FromCubeStrip(Strip(2, true), 48, 8, Quaternion.Euler(180f, 0f, 0f));
+            Assert.AreEqual(1f, VertexLightingSky.Lookup(table, Vector3.down).r, 1e-4f);
+            Assert.AreEqual(0f, VertexLightingSky.Lookup(table, Vector3.up).r, 1e-4f);
+        }
+
+        [Test]
+        public void RejectsImagesThatAreNotStrips()
+        {
+            Assert.IsNull(VertexLightingSky.FromCubeStrip(new Color[64 * 48], 64, 48, Quaternion.identity));
+        }
+    }
+
+    /// <summary>A box over a ground plane, lit straight from above with flat grey ambient.</summary>
+    public class VertexLightBakeTests
+    {
+        GameObject _root, _light;
+        AmbientMode _ambientMode;
+        Color _ambient;
+        VertexLightBaker _baker;
+        MeshRenderer _ground, _box;
+
+        [SetUp]
+        public void SetUp()
+        {
+            _ambientMode = RenderSettings.ambientMode;
+            _ambient = RenderSettings.ambientLight;
+            RenderSettings.ambientMode = AmbientMode.Flat;
+            RenderSettings.ambientLight = new Color(0.5f, 0.5f, 0.5f);
+
+            _root = new GameObject("VertexLightBakeTest");
+            _baker = _root.AddComponent<VertexLightBaker>();
+            _baker.skyRays = 64;
+            _baker.bounces = 0;
+            _baker.skySource = VertexLightBaker.SkySource.UnityAmbient; // the flat grey above, not the open scene's sky
+
+            var ground = GameObject.CreatePrimitive(PrimitiveType.Plane); // 10 m square, 11x11 vertices, at y = 0
+            ground.transform.SetParent(_root.transform, false);
+            _ground = ground.GetComponent<MeshRenderer>();
+
+            var box = GameObject.CreatePrimitive(PrimitiveType.Cube); // 4 m box over the middle, from y = 1 to 5
+            box.transform.SetParent(_root.transform, false);
+            box.transform.localPosition = new Vector3(0f, 3f, 0f);
+            box.transform.localScale = Vector3.one * 4f;
+            _box = box.GetComponent<MeshRenderer>();
+
+            _light = new GameObject("Sun");
+            var l = _light.AddComponent<Light>();
+            l.type = LightType.Directional;
+            l.color = Color.white;
+            l.intensity = 1f;
+            l.shadows = LightShadows.Hard;
+            l.lightmapBakeType = LightmapBakeType.Mixed;
+            _light.transform.rotation = Quaternion.Euler(90f, 0f, 0f); // shining straight down
+        }
+
+        [TearDown]
+        public void TearDown()
+        {
+            Object.DestroyImmediate(_root);
+            Object.DestroyImmediate(_light);
+            RenderSettings.ambientMode = _ambientMode;
+            RenderSettings.ambientLight = _ambient;
+        }
+
+        VertexLightBake.Result Bake(params Terrain[] terrains) =>
+            VertexLightBake.Compute(_baker, null, new List<Light> { _light.GetComponent<Light>() }, terrains);
+
+        VertexLightBake.Result Bake(bool preview) =>
+            VertexLightBake.Compute(_baker, null, new List<Light> { _light.GetComponent<Light>() }, new Terrain[0], preview);
+
+        static Color[] LightingOf(VertexLightBake.Result result, MeshRenderer r) =>
+            result.meshes.Find(m => m.renderer == r).lighting;
+
+        static int ClosestVertex(MeshRenderer r, Vector3 world, Vector3 normal)
+        {
+            var mesh = r.GetComponent<MeshFilter>().sharedMesh;
+            var v = mesh.vertices;
+            var n = mesh.normals;
+            int best = -1;
+            float bestD = float.MaxValue;
+            for (int i = 0; i < v.Length; i++)
+            {
+                if (Vector3.Dot(r.transform.TransformDirection(n[i]), normal) < 0.9f) continue;
+                float d = (r.transform.TransformPoint(v[i]) - world).sqrMagnitude;
+                if (d < bestD) { bestD = d; best = i; }
+            }
+            return best;
+        }
+
+        [Test]
+        public void OpenGroundGetsSunAndSkyWhileTheBoxCastsAShadow()
+        {
+            var lighting = LightingOf(Bake(), _ground);
+            var corner = lighting[ClosestVertex(_ground, new Vector3(5f, 0f, 5f), Vector3.up)];
+            // Sun of 1 straight down, plus most of the grey sky (some of it blocked by the box). The sky colour is
+            // sRGB 0.5, about 0.21 in linear light.
+            float sky = new Color(0.5f, 0.5f, 0.5f).linear.r;
+            Assert.Greater(corner.r, 1f + 0.8f * sky);
+            Assert.LessOrEqual(corner.r, 1f + sky + 1e-3f);
+            var under = lighting[ClosestVertex(_ground, Vector3.zero, Vector3.up)];
+            Assert.Less(under.r, 0.5f, "no sun, and the box hides most of the sky");
+            Assert.Less(under.r, corner.r * 0.4f);
+        }
+
+        [Test]
+        public void LightmapCapturesTheBoxShadowBetweenFourSunlitCorners()
+        {
+            // A two-triangle receiver cannot show this shadow by interpolating vertex lighting.
+            Object.DestroyImmediate(_ground.gameObject);
+            var quad = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            quad.transform.SetParent(_root.transform, false);
+            quad.transform.rotation = Quaternion.Euler(90, 0, 0);
+            quad.transform.localScale = Vector3.one * 10;
+            _ground = quad.GetComponent<MeshRenderer>();
+            _baker.bakeLightmaps = true;
+            _baker.skyIntensity = 0;
+            var result = Bake();
+            try
+            {
+                var map = result.meshes.Find(m => m.renderer == _ground);
+                var collider = quad.GetComponent<MeshCollider>();
+                collider.sharedMesh = map.source;
+                Physics.SyncTransforms();
+                float LightAt(float x)
+                {
+                    Assert.IsTrue(collider.Raycast(new Ray(new Vector3(x, 1, 0), Vector3.down), out var hit, 2));
+                    Vector2 uv = hit.textureCoord2;
+                    return map.lighting[(int)(uv.y * map.lightmapSize) * map.lightmapSize + (int)(uv.x * map.lightmapSize)].r;
+                }
+                Assert.Less(LightAt(0), 0.01f);
+                Assert.Greater(LightAt(4), 0.99f);
+            }
+            finally
+            {
+                foreach (var mesh in result.meshes) Object.DestroyImmediate(mesh.source);
+            }
+        }
+
+        [Test]
+        public void SoftShadowsAreFullWhereTheWholeSunIsSeenOrHidden()
+        {
+            // A sun 10 degrees across: points well clear of the box's shadow edge settle on their first five probes.
+            _light.GetComponent<Light>().shadowAngle = 10f;
+            _baker.shadowRays = 16;
+            var lighting = LightingOf(Bake(), _ground);
+            float sky = new Color(0.5f, 0.5f, 0.5f).linear.r;
+            var corner = lighting[ClosestVertex(_ground, new Vector3(5f, 0f, 5f), Vector3.up)];
+            var under = lighting[ClosestVertex(_ground, Vector3.zero, Vector3.up)];
+            Assert.Greater(corner.r, 1f + 0.8f * sky, "all of the sun in the open");
+            Assert.Less(under.r, 0.5f, "none of it under the middle of the box");
+        }
+
+        [Test]
+        public void ProbesSeparateSunFromSkyAndRespectBounceCount()
+        {
+            _baker.bakeProbes = true;
+            _baker.probeBounds = new Bounds(new Vector3(0, 3.5f, 0), new Vector3(12, 8, 12));
+            _baker.probeSpacing = 1;
+            var result = Bake();
+            Assert.AreEqual(_light.GetComponent<Light>(), result.probeSun);
+            var grid = result.probes;
+            Assert.IsTrue(grid.Sample(Vector3.up * 0.5f, out var under, out _));
+            Assert.IsTrue(grid.Sample(new Vector3(4, 0.5f, 0), out var open, out _));
+            Assert.AreEqual(0, under.w);
+            Assert.AreEqual(1, open.w);
+            Assert.Less(under.x, open.x);
+            Assert.Less(open.x, 0.25f, "Direct sunlight must not also enter the ambient tint.");
+            Assert.IsFalse(grid.Sample(Vector3.up * 2.5f, out _, out _), "Inside the box");
+            _baker.bounces = 1;
+            Assert.IsTrue(Bake().probes.Sample(new Vector3(4, 0.5f, 0), out var bounced, out _));
+            Assert.Greater(bounced.x, open.x);
+        }
+
+        [Test]
+        public void ProbePassCanBeCancelledAndPreviewUsesFewerRays()
+        {
+            _baker.bakeProbes = true;
+            _baker.probeBounds = new Bounds(Vector3.up * 4, Vector3.one * 12);
+            Assert.IsNull(VertexLightBake.Compute(_baker, (stage, _) => stage == "Dynamic probes",
+                new[] { _light.GetComponent<Light>() }, new Terrain[0]));
+            var preview = Bake(true);
+            Assert.IsTrue(preview.probes.IsBaked);
+            Assert.Less(preview.rays, Bake(false).rays);
+        }
+
+        [Test]
+        public void ColourStreamMatchesItsMesh()
+        {
+            var source = _ground.GetComponent<MeshFilter>().sharedMesh;
+            var colours = new Color32[source.vertexCount];
+            for (int i = 0; i < colours.Length; i++) colours[i] = new Color32((byte)i, 7, 9, 255);
+            var stream = VertexLightBakeAssets.ColourStream(source, colours);
+            try
+            {
+                Assert.AreEqual(source.vertexCount, stream.vertexCount);
+                Assert.AreEqual(colours, stream.colors32);
+                Assert.AreEqual(0, stream.GetIndexCount(0), "no triangles of its own: the renderer draws the source's");
+            }
+            finally
+            {
+                Object.DestroyImmediate(stream);
+            }
+        }
+
+        [Test]
+        public void TerrainIsLitWithTheBoxShadowOnIt()
+        {
+            // 40 m of flat terrain centred under the box.
+            var data = new TerrainData { heightmapResolution = 33, size = new Vector3(40f, 10f, 40f) };
+            var go = Terrain.CreateTerrainGameObject(data);
+            var parent = new GameObject("TerrainParent");
+            try
+            {
+                // Parented away from the origin, as in the arena scene, to check world positions are used.
+                parent.transform.position = new Vector3(30f, 7f, -12f);
+                go.transform.SetParent(parent.transform, false);
+                go.transform.position = new Vector3(-20f, -0.5f, -20f); // half a metre under the plane
+                _ground.gameObject.SetActive(false);                      // so the terrain is the ground
+                _baker.terrainSampleSpacing = 2f;
+                var result = Bake(go.GetComponent<Terrain>());
+                Assert.AreEqual(1, result.terrains.Count);
+                var t = result.terrains[0];
+                Assert.AreEqual(20, t.size);
+                Assert.AreEqual(t.size * t.size, t.lighting.Length);
+                // Sample (x, z) sits at ((x + 0.5) * 2 - 20, (z + 0.5) * 2 - 20): (9, 9) is at (-1, -1), under the box;
+                // (1, 1) is at (-17, -17), in the open.
+                var under = t.lighting[9 * t.size + 9];
+                var open = t.lighting[1 * t.size + 1];
+                Assert.Greater(open.r, 1f, "sun on open terrain");
+                Assert.Less(under.r, open.r * 0.4f, "shadow of the box");
+            }
+            finally
+            {
+                Object.DestroyImmediate(parent);
+                Object.DestroyImmediate(data);
+            }
+        }
+
+        [Test]
+        public void GridCutSplitsEachBoxFaceAtTheGridLinesWithoutCracks()
+        {
+            // A 4 m box centred on the origin: a 2 m grid cuts each face once each way, through its middle.
+            var source = _box.GetComponent<MeshFilter>().sharedMesh;
+            var cut = VertexLightGridCut.Cut(source, Matrix4x4.Scale(Vector3.one * 4f), 2f);
+            try
+            {
+                Assert.AreEqual(6 * 9, cut.vertexCount, "3x3 points per face");
+                float Area(Mesh m)
+                {
+                    var v = m.vertices;
+                    var t = m.triangles;
+                    float a = 0f;
+                    for (int i = 0; i < t.Length; i += 3)
+                        a += Vector3.Cross(v[t[i + 1]] - v[t[i]], v[t[i + 2]] - v[t[i]]).magnitude * 0.5f;
+                    return a;
+                }
+                Assert.AreEqual(Area(source), Area(cut), 1e-4f, "same surface (in the mesh's own units)");
+                Assert.AreEqual(24 * 2, cut.triangles.Length / 3, "two triangles per 2 m square");
+            }
+            finally
+            {
+                Object.DestroyImmediate(cut);
+            }
+        }
+
+        [Test]
+        public void SmoothingOnlyBlendsPointsOnTheSameSurface()
+        {
+            var up = new Unity.Mathematics.float3(0f, 1f, 0f);
+            var positions = new Unity.Mathematics.float3[]
+            {
+                new(0f, 0f, 0f), new(1f, 0f, 0f), // same floor
+                new(0.5f, 0.5f, 0f),              // a floor just above: parallel, not the same plane
+                new(0.5f, 0f, 0.5f),              // a wall at the same spot, facing sideways
+                new(10f, 0f, 0f),                 // same floor, out of range
+            };
+            var normals = new[] { up, up, up, new Unity.Mathematics.float3(1f, 0f, 0f), up };
+            var include = new[] { true, true, true, true, true };
+            var values = new Unity.Mathematics.float3[] { new(0f), new(1f), new(5f), new(7f), new(9f) };
+            VertexLightSmoothing.Find(positions, normals, include, 2f).Apply(values);
+            // 1 m apart in a 2 m radius: each counts the other at (1 - 1/4)² = 0.5625 against its own 1.
+            Assert.AreEqual(0.5625f / 1.5625f, values[0].x, 1e-4f, "the two floor points blend");
+            Assert.AreEqual(1f / 1.5625f, values[1].x, 1e-4f);
+            Assert.AreEqual(5f, values[2].x, 1e-4f, "parallel surface untouched");
+            Assert.AreEqual(7f, values[3].x, 1e-4f, "wall untouched");
+            Assert.AreEqual(9f, values[4].x, 1e-4f, "out of range untouched");
+        }
+
+        [Test]
+        public void MeshesMeetingEdgeToEdgeShareTheirLightingAtTheSeam()
+        {
+            // Two 10 m planes side by side: the vertices along x = 5 sit at the same spots in both.
+            var second = GameObject.CreatePrimitive(PrimitiveType.Plane);
+            second.transform.SetParent(_root.transform, false);
+            second.transform.localPosition = new Vector3(10f, 0f, 0f);
+            var other = second.GetComponent<MeshRenderer>();
+            _baker.indirectSmoothing = 0f; // seams only
+            var result = Bake();
+            var a = LightingOf(result, _ground);
+            var b = LightingOf(result, other);
+            int compared = 0;
+            for (float z = -5f; z <= 5f; z += 1f)
+            {
+                int ia = ClosestVertex(_ground, new Vector3(5f, 0f, z), Vector3.up);
+                int ib = ClosestVertex(other, new Vector3(5f, 0f, z), Vector3.up);
+                Assert.AreEqual(a[ia].r, b[ib].r, 1e-5f, $"seam at z = {z}");
+                compared++;
+            }
+            Assert.AreEqual(11, compared);
+        }
+
+        [Test]
+        public void BounceLightsTheUndersideOfTheBox()
+        {
+            int bottom = ClosestVertex(_box, new Vector3(2f, 1f, 2f), Vector3.down);
+            float without = LightingOf(Bake(), _box)[bottom].r;
+            _baker.bounces = 2;
+            float with = LightingOf(Bake(), _box)[bottom].r;
+            Assert.Greater(with, without + 0.05f, "sunlit ground reflects up onto the box");
+        }
+    }
+    public class LightmapAssetTests
+    {
+        [Test]
+        public void RebakeBindsImportedTextureAndKeepsSavedMeshAndLightmapReferences()
+        {
+            var folder = "Assets/LightmapTest_" + System.Guid.NewGuid().ToString("N");
+            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            AssetDatabase.CreateFolder("Assets", System.IO.Path.GetFileName(folder));
+            var material = new Material(Shader.Find("PSX/PSXLit"));
+            try
+            {
+                var cube = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                cube.GetComponent<MeshRenderer>().sharedMaterial = material;
+                var baker = cube.AddComponent<VertexLightBaker>();
+                baker.bakeLightmaps = true;
+                baker.skySource = VertexLightBaker.SkySource.UnityAmbient;
+                baker.bounces = 0;
+                Assert.IsTrue(EditorSceneManager.SaveScene(scene, folder + "/Test.unity"));
+
+                VertexLightBakeAssets.Bake(baker, true);
+                var first = CheckBinding(cube);
+                var mesh = first.GetComponent<MeshFilter>().sharedMesh;
+                var texture = first.Lightmap;
+                VertexLightBakeAssets.Bake(baker);
+                var second = CheckBinding(cube);
+                Assert.AreEqual(mesh, second.GetComponent<MeshFilter>().sharedMesh);
+                Assert.AreEqual(texture, second.Lightmap);
+            }
+            finally
+            {
+                EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+                Object.DestroyImmediate(material);
+                AssetDatabase.DeleteAsset(folder);
+            }
+        }
+
+        static VertexLitProxy CheckBinding(GameObject cube)
+        {
+            var proxy = cube.GetComponentInChildren<VertexLitProxy>();
+            Assert.IsTrue(proxy && proxy.Lightmap && proxy.GetComponent<MeshFilter>().sharedMesh);
+            var block = new MaterialPropertyBlock();
+            proxy.GetComponent<MeshRenderer>().GetPropertyBlock(block);
+            Assert.AreEqual(1f, block.GetFloat("_UseSceneLightmap"));
+            Assert.AreEqual(proxy.Lightmap, block.GetTexture("_SceneLightmap"));
+            return proxy;
+        }
+    }
+}

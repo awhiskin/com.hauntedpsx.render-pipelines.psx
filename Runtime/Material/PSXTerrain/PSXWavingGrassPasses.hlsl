@@ -24,7 +24,7 @@ struct GrassAttributes
 struct GrassVaryings
 {
     float4 vertex : SV_POSITION;
-    float3 uvw : TEXCOORD0;
+    float2 uv : TEXCOORD0;
     float3 positionVS : TEXCOORD1;
     float3 positionWS : TEXCOORD2;
     float3 normalWS : TEXCOORD3;
@@ -57,9 +57,6 @@ VertexPositionInputs GetVertexPositionInputs(float3 positionOS)
 
     input.positionWS = TransformObjectToWorld(positionOS);
     input.positionVS = TransformWorldToView(input.positionWS);
-
-    ApplyGeometryPushbackToPosition(input.positionWS, input.positionVS, _GeometryPushbackParameters);
-
     input.positionCS = TransformWorldToHClip(input.positionWS);
 
     float4 ndc = input.positionCS * 0.5f;
@@ -95,28 +92,21 @@ GrassVaryings WavingGrassVert(GrassAttributes v)
     VertexPositionInputs vertexInput = GetVertexPositionInputs(v.vertex.xyz);
 
     o.vertex = vertexInput.positionCS;
-    o.normalWS = TransformObjectToWorldNormal(v.normal); // TODO: Apply affine warping?
+    o.normalWS = TransformObjectToWorldNormal(v.normal);
 
-    o.positionVS = vertexInput.positionVS; // TODO: Apply affine warping?
-    o.positionWS = vertexInput.positionWS; // TODO: Apply affine warping?
-    o.lightmapUV = v.lightmapUV.xy * unity_LightmapST.xy + unity_LightmapST.zw; // TODO: Apply affine warping?
+    o.positionVS = vertexInput.positionVS;
+    o.positionWS = vertexInput.positionWS;
+    o.lightmapUV = v.lightmapUV.xy * unity_LightmapST.xy + unity_LightmapST.zw;
 
     const float4 vertexColor = 0.0f; // Grass does not support vertex color based lighting.
 
-    // We currently have no methods of assigning specific user controllable materials to our grass surfaces,
-    // and therefore have no way of controlling the _PrecisionGeometryWeight as in other surfaces.
-    // for now we simply hardcode this at full strength, which should be a reasonable default.
-    // TODO: Figure out the best way to expose these to the user.
-    const int precisionGeometryOverrideMode = PSX_PRECISION_GEOMETRY_OVERRIDE_MODE_NONE;
-    const float3 precisionGeometryOverrideParameters = 0.0f;
-    const float affineTextureWarpingWeight = 1.0f;
     const float fogWeight = 1.0f;
 
-    o.vertex = ApplyPrecisionGeometryToPositionCS(vertexInput.positionWS, vertexInput.positionVS, o.vertex, precisionGeometryOverrideMode, precisionGeometryOverrideParameters);
-    o.uvw = ApplyAffineTextureWarpingToUVW(v.uv, vertexInput.positionCS.w, affineTextureWarpingWeight);
+    o.vertex = ApplyRasterPrecision(vertexInput.positionWS, vertexInput.positionVS, o.vertex);
+    o.uv = v.uv;
     if (_PSXDecalPass == PSX_DECAL_DEPTH) return o;
-    o.lighting = EvaluateLightingPerVertex(vertexInput.objectPositionWS, vertexInput.positionWS, o.normalWS, vertexColor, o.lightmapUV, o.uvw.z);
-    o.fog = EvaluateFogPerVertex(vertexInput.objectPositionWS, vertexInput.objectPositionVS, vertexInput.positionWS, vertexInput.positionVS, o.uvw.z, fogWeight, _PrecisionColor.rgb, _PrecisionColorInverse.rgb);
+    o.lighting = EvaluateLightingPerVertex(vertexInput.objectPositionWS, vertexInput.positionWS, o.normalWS, vertexColor, o.lightmapUV);
+    o.fog = EvaluateFogPerVertex(vertexInput.objectPositionWS, vertexInput.objectPositionVS, vertexInput.positionWS, vertexInput.positionVS, fogWeight, _PrecisionColor.rgb, _PrecisionColorInverse.rgb);
 
     return o;
 }
@@ -136,28 +126,21 @@ GrassVaryings WavingGrassBillboardVert(GrassAttributes v)
     VertexPositionInputs vertexInput = GetVertexPositionInputs(v.vertex.xyz);
 
     o.vertex = vertexInput.positionCS;
-    o.normalWS = TransformObjectToWorldNormal(v.normal); // TODO: Apply affine warping?
+    o.normalWS = TransformObjectToWorldNormal(v.normal);
 
-    o.positionVS = vertexInput.positionVS; // TODO: Apply affine warping?
-    o.positionWS = vertexInput.positionWS; // TODO: Apply affine warping?
-    o.lightmapUV = v.lightmapUV.xy * unity_LightmapST.xy + unity_LightmapST.zw; // TODO: Apply affine warping?
+    o.positionVS = vertexInput.positionVS;
+    o.positionWS = vertexInput.positionWS;
+    o.lightmapUV = v.lightmapUV.xy * unity_LightmapST.xy + unity_LightmapST.zw;
 
     const float4 vertexColor = 0.0f; // Grass does not support vertex color based lighting.
 
-    // We currently have no methods of assigning specific user controllable materials to our grass surfaces,
-    // and therefore have no way of controlling the _PrecisionGeometryWeight as in other surfaces.
-    // for now we simply hardcode this at full strength, which should be a reasonable default.
-    // TODO: Figure out the best way to expose these to the user.
-    const int precisionGeometryOverrideMode = PSX_PRECISION_GEOMETRY_OVERRIDE_MODE_NONE;
-    const float3 precisionGeometryOverrideParameters = 0.0f;
-    const float affineTextureWarpingWeight = 1.0f;
     const float fogWeight = 1.0f;
 
-    o.vertex = ApplyPrecisionGeometryToPositionCS(vertexInput.positionWS, vertexInput.positionVS, o.vertex, precisionGeometryOverrideMode, precisionGeometryOverrideParameters);
-    o.uvw = ApplyAffineTextureWarpingToUVW(v.uv, vertexInput.positionCS.w, affineTextureWarpingWeight);
+    o.vertex = ApplyRasterPrecision(vertexInput.positionWS, vertexInput.positionVS, o.vertex);
+    o.uv = v.uv;
     if (_PSXDecalPass == PSX_DECAL_DEPTH) return o;
-    // o.lighting = EvaluateLightingPerVertex(vertexInput.objectPositionWS, vertexInput.positionWS, o.normalWS, vertexColor, o.lightmapUV, o.uvw.z);
-    o.fog = EvaluateFogPerVertex(vertexInput.objectPositionWS, vertexInput.objectPositionVS, vertexInput.positionWS, vertexInput.positionVS, o.uvw.z, fogWeight, _PrecisionColor.rgb, _PrecisionColorInverse.rgb);
+    // o.lighting = EvaluateLightingPerVertex(vertexInput.objectPositionWS, vertexInput.positionWS, o.normalWS, vertexColor, o.lightmapUV);
+    o.fog = EvaluateFogPerVertex(vertexInput.objectPositionWS, vertexInput.objectPositionVS, vertexInput.positionWS, vertexInput.positionVS, fogWeight, _PrecisionColor.rgb, _PrecisionColorInverse.rgb);
 
     return o;
 }
@@ -170,13 +153,9 @@ half4 LitPassFragmentGrass(GrassVaryings i) : SV_Target
 
     float2 positionSS = i.vertex.xy;
 
-    // Remember, we multipled all interpolated vertex values by positionCS.w in order to counter contemporary hardware's perspective correct interpolation.
-    // We need to post multiply all interpolated vertex values by the interpolated positionCS.w (stored in uvw.z) component to "normalize" the interpolated values.
-    float interpolatorNormalization = 1.0f / i.uvw.z;
-
     float3 normalWS = normalize(i.normalWS);
 
-    float2 uv = i.uvw.xy * interpolatorNormalization;
+    float2 uv = i.uv;
 
     float2 uvColor = TRANSFORM_TEX(uv, _MainTex);
 
@@ -216,17 +195,13 @@ half4 LitPassFragmentGrass(GrassVaryings i) : SV_Target
     color.rgb = SRGBToLinear(color.rgb);
     color.rgb *= i.color.rgb;
 
-    float3 lighting = EvaluateLightingPerPixel(i.positionWS, normalWS, i.lighting, i.lightmapUV, interpolatorNormalization);
+    float3 lighting = EvaluateLightingPerPixel(i.positionWS, normalWS, i.lighting, i.lightmapUV);
     lighting = ApplyLightingClampModeToLighting(lighting);
     color = ApplyLightingToColor(lighting, color);
 
-    // We currently have no methods of assigning specific user controllable materials to our grass surfaces,
-    // and therefore have no way of controlling the _PrecisionGeometryWeight as in other surfaces.
-    // for now we simply hardcode this at full strength, which should be a reasonable default.
-    // TODO: Figure out the best way to expose these to the user.
     const float fogWeight = 1.0f;
     color.rgb = ApplyDecals(color.rgb, positionSS);
-    float4 fog = EvaluateFogPerPixel(i.positionWS, i.positionVS, positionSS, i.fog, interpolatorNormalization, fogWeight, _PrecisionColor.rgb, _PrecisionColorInverse.rgb);
+    float4 fog = EvaluateFogPerPixel(i.positionWS, i.positionVS, positionSS, i.fog, fogWeight, _PrecisionColor.rgb, _PrecisionColorInverse.rgb);
 
     color = ApplyFogToColor(fog, color);
 

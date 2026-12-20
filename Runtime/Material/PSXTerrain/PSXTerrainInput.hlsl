@@ -46,10 +46,7 @@ float4 _MainTex_ST;
 half4 _BaseColor;
 // half _Cutoff;
 
-float _AffineTextureWarpingWeight;
 float _FogWeight;
-int _PrecisionGeometryOverrideMode;
-float3 _PrecisionGeometryOverrideParameters;
 int _PrecisionColorOverrideMode;
 float3 _PrecisionColorOverrideParameters;
 CBUFFER_END

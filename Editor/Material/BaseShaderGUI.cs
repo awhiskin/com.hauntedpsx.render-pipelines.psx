@@ -41,14 +41,6 @@ namespace HauntedPSX.RenderPipelines.PSX.Editor
 
         protected MaterialProperty alphaClippingScaleBiasMinMaxProp { get; set; }
 
-        protected MaterialProperty affineTextureWarpingWeightProp { get; set; }
-
-        protected MaterialProperty precisionGeometryWeightDeprecatedProp { get; set; }
-        
-        protected MaterialProperty precisionGeometryOverrideModeProp { get; set; }
-
-        protected MaterialProperty precisionGeometryOverrideParametersProp { get; set; }
-
         protected MaterialProperty precisionColorOverrideModeProp { get; set; }
 
         protected MaterialProperty precisionColorOverrideParametersProp { get; set; }
@@ -103,7 +95,6 @@ namespace HauntedPSX.RenderPipelines.PSX.Editor
 
         bool m_AdvancedFoldout;
 
-
         public abstract void MaterialChanged(Material material);
 
         public virtual void FindProperties(MaterialProperty[] properties)
@@ -123,10 +114,6 @@ namespace HauntedPSX.RenderPipelines.PSX.Editor
             alphaClipProp = FindProperty(PropertyNames._AlphaClip, properties);
             alphaClippingDitherIsEnabledProp = FindProperty(PropertyNames._AlphaClippingDitherIsEnabled, properties);
             alphaClippingScaleBiasMinMaxProp = FindProperty(PropertyNames._AlphaClippingScaleBiasMinMax, properties);
-            affineTextureWarpingWeightProp = FindProperty(PropertyNames._AffineTextureWarpingWeight, properties);
-            precisionGeometryWeightDeprecatedProp = FindProperty(PropertyNames._PrecisionGeometryWeightDeprecated, properties);
-            precisionGeometryOverrideModeProp = FindProperty(PropertyNames._PrecisionGeometryOverrideMode, properties);
-            precisionGeometryOverrideParametersProp = FindProperty(PropertyNames._PrecisionGeometryOverrideParameters, properties);
             precisionColorOverrideModeProp = FindProperty(PropertyNames._PrecisionColorOverrideMode, properties);
             precisionColorOverrideParametersProp = FindProperty(PropertyNames._PrecisionColorOverrideParameters, properties);
             fogWeightProp = FindProperty(PropertyNames._FogWeight, properties);
@@ -233,9 +220,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Editor
             PSXMaterialUtils.DrawCullingSettings(material, materialEditor, cullingProp, doubleSidedNormalModeProp, doubleSidedConstantsProp);
             PSXMaterialUtils.DrawAlphaClippingSettings(material, alphaClipProp, alphaClippingDitherIsEnabledProp, alphaClippingScaleBiasMinMaxProp);
 
-            PSXMaterialUtils.DrawAffineTextureWarpingWeight(affineTextureWarpingWeightProp);
             PSXMaterialUtils.DrawFogWeight(fogWeightProp);
-            PSXMaterialUtils.DrawPrecisionGeometryOverride(precisionGeometryOverrideModeProp, precisionGeometryOverrideParametersProp, precisionGeometryWeightDeprecatedProp);
             PSXMaterialUtils.DrawPrecisionColorOverride(precisionColorOverrideModeProp, precisionColorOverrideParametersProp);
             PSXMaterialUtils.DrawDrawDistanceOverride(drawDrawDistanceOverrideModeProp, drawDrawDistanceOverrideProp);
         }

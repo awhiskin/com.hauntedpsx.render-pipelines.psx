@@ -70,14 +70,14 @@ Shader "Hidden/PSX/PSXTerrain (Basemap Gen)"
                 // NOTE : This is basically coming from the vertex shader in TerrainLitPasses
                 // There are other plenty of other values that the original version computes, but for this
                 // pass, we are only interested in a few, so I'm just skipping the rest.
-                o.uvw = float3(i.uv, 1.0f);
+                o.uv = i.uv;
 
                 return o;
             }
             
             half4 Frag(Varyings i) : SV_Target
             {
-                float2 uv = i.uvw.xy;
+                float2 uv = i.uv;
                 float4 uvMainAndLM = float4(uv, uv * unity_LightmapST.xy + unity_LightmapST.zw);
                 float4 uvSplat01 = float4(TRANSFORM_TEX(uv, _Splat0), TRANSFORM_TEX(uv, _Splat1));
                 float4 uvSplat23 = float4(TRANSFORM_TEX(uv, _Splat2), TRANSFORM_TEX(uv, _Splat3));

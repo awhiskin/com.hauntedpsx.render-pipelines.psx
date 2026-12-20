@@ -24,7 +24,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Editor
 
         public override void OnInspectorGUI()
         {
-            PropertyField(m_IsPSXQualityEnabled, EditorGUIUtility.TrTextContent("Is PSX Quality Enabled", "Controls whether or not the PSX + CRT simulation is rendering."));
+            PropertyField(m_IsPSXQualityEnabled, EditorGUIUtility.TrTextContent("Is PSX Quality Enabled", "Controls whether or not the PSX simulation is rendering."));
         }
     }
 }

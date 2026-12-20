@@ -8,16 +8,6 @@
 // In practice, these functions will only ever be invoked within that context, and not having to thread so many uniforms through
 // improves code readability inside the *Pass.hlsl files.
 
-// Warning: Needs to stay in sync with PSXRenderPipeline::ComputePrecisionGeometryParameters().
-float2 ComputePrecisionGeometryParameters(float precisionGeometryNormalized)
-{
-    float precisionGeometryExponent = lerp(6.0f, 0.0f, precisionGeometryNormalized);
-    float precisionGeometryScaleInverse = pow(2.0f, max(0.0f, precisionGeometryExponent)); // max() is to silence warnings / precision issues.
-    float precisionGeometryScale = 1.0f / precisionGeometryScaleInverse;
-
-    return float2(precisionGeometryScale, precisionGeometryScaleInverse);
-}
-
 void ApplyPrecisionColorOverride(out float3 precisionColorOut, out float3 precisionColorInverseOut, float3 precisionColorIn, float3 precisionColorInverseIn, float precisionColorIndexNormalized, float precisionChromaBit, int precisionColorOverrideMode, float3 precisionColorOverrideParameters)
 {
     precisionColorOut = precisionColorIn;
@@ -63,25 +53,7 @@ void ApplyPrecisionColorOverride(out float3 precisionColorOut, out float3 precis
     }
 }
 
-void ApplyGeometryPushbackToPosition(inout float3 positionWS, inout float3 positionVS, bool geometryPushbackEnabled, float geometryPushbackDistanceMin, float geometryPushbackDistanceMax)
-{
-    if (geometryPushbackEnabled)
-    {
-        positionVS.z = (-positionVS.z < geometryPushbackDistanceMin || -positionVS.z > geometryPushbackDistanceMax) ? positionVS.z : -geometryPushbackDistanceMax;
-        positionWS = PSXTransformViewToWorld(positionVS);
-    }
-}
-
-void ApplyGeometryPushbackToPosition(inout float3 positionWS, inout float3 positionVS, float4 geometryPushbackParameters)
-{
-    bool geometryPushbackEnabled = geometryPushbackParameters.x > 0.5f;
-    float geometryPushbackDistanceMin = geometryPushbackParameters.y;
-    float geometryPushbackDistanceMax = geometryPushbackParameters.z;
-
-    ApplyGeometryPushbackToPosition(positionWS, positionVS, geometryPushbackEnabled, geometryPushbackDistanceMin, geometryPushbackDistanceMax);
-}
-
-float4 ApplyPrecisionGeometryToPositionCS(float3 positionWS, float3 positionVS, float4 positionCS, int precisionGeometryOverrideMode, float3 precisionGeometryOverrideParameters, int drawDistanceOverrideMode, float2 drawDistanceOverride)
+float4 ApplyRasterPrecision(float3 positionWS, float3 positionVS, float4 positionCS, int drawDistanceOverrideMode, float2 drawDistanceOverride)
 {
     if (_IsPSXQualityEnabled)
     {
@@ -106,110 +78,54 @@ float4 ApplyPrecisionGeometryToPositionCS(float3 positionWS, float3 positionVS, 
             drawDistance.y = drawDistance.x * drawDistance.x;
         }
 
-        positionCS = EvaluateDrawDistanceIsVisible(positionWS, _WorldSpaceCameraPos, positionVS, _DrawDistanceFalloffMode, drawDistance.x, drawDistance.y) ? positionCS : 0.0f;
+        if (!EvaluateDrawDistanceIsVisible(positionWS, _WorldSpaceCameraPos, positionVS, _DrawDistanceFalloffMode, drawDistance.x, drawDistance.y))
+            return 0.0f;
 
-        float precisionGeometryScale = _PrecisionGeometry.x;
-        float precisionGeometryScaleInverse = _PrecisionGeometry.y;
-        float precisionGeometryNormalized = _PrecisionGeometry.z; // Raw slider value, needed for handling override modes.
-        bool precisionGeometryEnabled = _PrecisionGeometry.w;
-        if (precisionGeometryOverrideMode == PSX_PRECISION_GEOMETRY_OVERRIDE_MODE_NONE)
+        // The PS2 GS uses four fractional bits for screen-space X and Y.
+        // The viewport centre is already on the grid, so snap relative to it.
+        if (positionCS.w != 0.0f)
         {
-            // Nothing to do.
+            const float subpixelsPerNdcUnit = 16.0f * 0.5f;
+            float2 grid = _ScreenSizeRasterization.xy * subpixelsPerNdcUnit;
+            positionCS.xy = round(positionCS.xy / positionCS.w * grid) * (_ScreenSizeRasterization.zw / subpixelsPerNdcUnit) * positionCS.w;
         }
-        else if (precisionGeometryOverrideMode == PSX_PRECISION_GEOMETRY_OVERRIDE_MODE_DISABLED)
-        {
-            precisionGeometryEnabled = false;
-        }
-        else if (precisionGeometryOverrideMode == PSX_PRECISION_GEOMETRY_OVERRIDE_MODE_OVERRIDE)
-        {
-            precisionGeometryEnabled = true;
-            precisionGeometryScale = precisionGeometryOverrideParameters.x;
-            precisionGeometryScaleInverse = precisionGeometryOverrideParameters.y;
-        }
-        else if (precisionGeometryOverrideMode == PSX_PRECISION_GEOMETRY_OVERRIDE_MODE_ADD)
-        {
-            float precisionGeometryOverrideOffset = precisionGeometryOverrideParameters.z;
-            float2 scaleAndScaleInverse = ComputePrecisionGeometryParameters(saturate(precisionGeometryNormalized + precisionGeometryOverrideOffset));
-            precisionGeometryScale = scaleAndScaleInverse.x;
-            precisionGeometryScaleInverse = scaleAndScaleInverse.y;
-        }
-        else if (precisionGeometryOverrideMode == PSX_PRECISION_GEOMETRY_OVERRIDE_MODE_MULTIPLY)
-        {
-            float precisionGeometryOverrideScale = precisionGeometryOverrideParameters.z;
-            float2 scaleAndScaleInverse = ComputePrecisionGeometryParameters(saturate(precisionGeometryNormalized * precisionGeometryOverrideScale));
-            precisionGeometryScale = scaleAndScaleInverse.x;
-            precisionGeometryScaleInverse = scaleAndScaleInverse.y;
-        }
-
-        if (precisionGeometryEnabled)
-        {
-            // Snap vertices to pixel centers. PSX does not support sub-pixel vertex accuracy.
-            float w = positionCS.w;
-            positionCS.xy *= rcp(w); // Apply divide by W to temporarily homogenize coordinates.
-
-            float4 screenSizePrecisionGeometry = _ScreenSizeRasterization * float4(precisionGeometryScale, precisionGeometryScale, precisionGeometryScaleInverse, precisionGeometryScaleInverse);
-            float2 positionSS = floor((positionCS.xy * 0.5f + 0.5f) * screenSizePrecisionGeometry.xy + 0.5f);
-
-            // Material can locally decrease vertex snapping contribution with _PrecisionGeometryWeight.
-            positionCS.xy = (positionSS * screenSizePrecisionGeometry.zw) * 2.0f - 1.0f;
-            positionCS.xy *= w; // Unapply divide by W, as the hardware will automatically perform this transform between the vertex and fragment shaders.
-        }
-
     }
     return positionCS;
 }
 
-float4 ApplyPrecisionGeometryToPositionCS(float3 positionWS, float3 positionVS, float4 positionCS, int precisionGeometryMode, float3 precisionGeometryParameters)
+float4 ApplyRasterPrecision(float3 positionWS, float3 positionVS, float4 positionCS)
 {
-    int drawDistanceOverrideMode = PSX_DRAW_DISTANCE_OVERRIDE_MODE_NONE;
-    float2 drawDistanceOverrideUnused = float2(0.0f, 0.0f);
-    return ApplyPrecisionGeometryToPositionCS(positionWS, positionVS, positionCS, precisionGeometryMode, precisionGeometryParameters, drawDistanceOverrideMode, drawDistanceOverrideUnused);
+    return ApplyRasterPrecision(positionWS, positionVS, positionCS, PSX_DRAW_DISTANCE_OVERRIDE_MODE_NONE, float2(0, 0));
 }
 
-float3 ApplyAffineTextureWarpingToUVW(float2 uv, float positionCSW, float affineTextureWarpingWeight)
-{
-    float3 uvw = float3(uv, 1.0f);
-
-    if (_IsPSXQualityEnabled)
-    {
-        // Premultiply UVs by W component to reverse the perspective divide that the hardware will automatically perform when interpolating varying attributes.
-        // This emulates the affine texture transform of the PSX era that did not take perspective correction into account as this division was prohibitively expensive.
-        uvw.z = lerp(1.0f, positionCSW, _AffineTextureWarping * affineTextureWarpingWeight);
-        uvw.xy *= uvw.z;
-    }
-
-    return uvw;
-}
-
-float4 EvaluateVertexColorPerVertex(float4 vertexColor, float affineWarpingScale)
+float4 EvaluateVertexColorPerVertex(float4 vertexColor)
 {
     float4 color = 0.0f;
 
 #if defined(_VERTEX_COLOR_MODE_COLOR) || defined(_VERTEX_COLOR_MODE_COLOR_BACKGROUND) || defined(_VERTEX_COLOR_MODE_ALPHA_ONLY) || defined(_VERTEX_COLOR_MODE_EMISSION) || defined(_VERTEX_COLOR_MODE_EMISSION_AND_ALPHA_ONLY) || defined(_VERTEX_COLOR_MODE_SPLIT_COLOR_AND_LIGHTING)
-    // Premultiply UVs by W component to reverse the perspective divide that the hardware will automatically perform when interpolating varying attributes.
-    color = vertexColor * affineWarpingScale;
+    color = vertexColor;
 #endif
 
     return color;
 }
 
-float4 ApplyVertexColorPerPixelColorVertexColorModeColor(float4 color, float4 vertexColorNormalized, int vertexColorBlendMode)
+float4 ApplyVertexColorPerPixelColorVertexColorModeColor(float4 color, float4 vertexColor, int vertexColorBlendMode)
 {
     float4 res = color;
 
     if (vertexColorBlendMode == PSX_VERTEX_COLOR_BLEND_MODE_MULTIPLY)
     {
-        res *= vertexColorNormalized;
+        res *= vertexColor;
     }
     else if (vertexColorBlendMode == PSX_VERTEX_COLOR_BLEND_MODE_ADDITIVE)
     {
-        res.rgb = saturate(vertexColorNormalized.rgb * vertexColorNormalized.a + res.rgb);
-        res.a *= vertexColorNormalized.a;
+        res.rgb = saturate(vertexColor.rgb * vertexColor.a + res.rgb);
+        res.a *= vertexColor.a;
     }
     else if (vertexColorBlendMode == PSX_VERTEX_COLOR_BLEND_MODE_SUBTRACTIVE)
     {
-        res.rgb = saturate(vertexColorNormalized.rgb * -vertexColorNormalized.a + res.rgb);
-        res.a *= vertexColorNormalized.a;
+        res.rgb = saturate(vertexColor.rgb * -vertexColor.a + res.rgb);
+        res.a *= vertexColor.a;
     }
     else
     {
@@ -220,45 +136,44 @@ float4 ApplyVertexColorPerPixelColorVertexColorModeColor(float4 color, float4 ve
     return res;
 }
 
-bool ComputeVertexColorModeSplitColorAndLightingIsLighting(float4 vertexColorNormalized)
+bool ComputeVertexColorModeSplitColorAndLightingIsLighting(float4 vertexColor)
 {
-    return max(vertexColorNormalized.r, max(vertexColorNormalized.g, vertexColorNormalized.b)) >= 0.5f;
+    return max(vertexColor.r, max(vertexColor.g, vertexColor.b)) >= 0.5f;
 }
 
-float4 ApplyVertexColorPerPixelColor(float4 color, float4 vertexColor, float affineWarpingScaleInverse, int vertexColorBlendMode)
+float4 ApplyVertexColorPerPixelColor(float4 color, float4 vertexColor, int vertexColorBlendMode)
 {
     float4 res = color;
-    float4 vertexColorNormalized = vertexColor * affineWarpingScaleInverse;
 
 #if defined(_VERTEX_COLOR_MODE_COLOR)
-    res = ApplyVertexColorPerPixelColorVertexColorModeColor(color, vertexColorNormalized, vertexColorBlendMode);
+    res = ApplyVertexColorPerPixelColorVertexColorModeColor(color, vertexColor, vertexColorBlendMode);
 #elif defined(_VERTEX_COLOR_MODE_COLOR_BACKGROUND)
-    res.rgb = lerp(vertexColorNormalized.rgb, res.rgb, res.a);
+    res.rgb = lerp(vertexColor.rgb, res.rgb, res.a);
     res.a = 1.0f;
 #elif defined(_VERTEX_COLOR_MODE_ALPHA_ONLY) || defined(_VERTEX_COLOR_MODE_EMISSION_AND_ALPHA_ONLY)
-    res.a *= vertexColorNormalized.a;
+    res.a *= vertexColor.a;
 #elif defined(_VERTEX_COLOR_MODE_SPLIT_COLOR_AND_LIGHTING)
-    if (ComputeVertexColorModeSplitColorAndLightingIsLighting(vertexColorNormalized))
+    if (ComputeVertexColorModeSplitColorAndLightingIsLighting(vertexColor))
     {
         // Lighting mode, still need to apply alpha to support alpha fade.
-        res.a *= vertexColorNormalized.a;
+        res.a *= vertexColor.a;
     }
     else
     {
-        vertexColorNormalized = float4(saturate(lerp(0.5f, vertexColorNormalized.rgb, vertexColorNormalized.a) * 2.0f), vertexColorNormalized.a);
-        res *= vertexColorNormalized;
+        vertexColor = float4(saturate(lerp(0.5f, vertexColor.rgb, vertexColor.a) * 2.0f), vertexColor.a);
+        res *= vertexColor;
     }
 #endif
 
     return res;
 }
 
-float3 ApplyVertexColorPerPixelEmission(float3 emission, float4 vertexColor, float affineWarpingScaleInverse)
+float3 ApplyVertexColorPerPixelEmission(float3 emission, float4 vertexColor)
 {
     float3 res = emission;
 
 #if defined(_VERTEX_COLOR_MODE_EMISSION) || defined(_VERTEX_COLOR_MODE_EMISSION_AND_ALPHA_ONLY)
-    res *= vertexColor * affineWarpingScaleInverse;
+    res *= vertexColor;
 #endif
 
     return res;
@@ -295,7 +210,7 @@ float3 EvaluateNormalDoubleSidedPerPixel(float3 normalFrontFaceWS, FRONT_FACE_TY
     return normalWS;
 }
 
-float3 EvaluateLightingPerVertex(float3 objectPositionWS, float3 positionWS, float3 normalWS, float4 vertexColor, float2 lightmapUV, float affineWarpingScale)
+float3 EvaluateLightingPerVertex(float3 objectPositionWS, float3 positionWS, float3 normalWS, float4 vertexColor, float2 lightmapUV)
 {
     float3 lighting = 0.0f;
 
@@ -344,8 +259,6 @@ float3 EvaluateLightingPerVertex(float3 objectPositionWS, float3 positionWS, flo
         lighting += EvaluateDynamicLighting(evaluationPositionWS, normalWS, shadowMask) * _DynamicLightingMultiplier;
 #endif
 
-        // Premultiply UVs by W component to reverse the perspective divide that the hardware will automatically perform when interpolating varying attributes.
-        lighting *= affineWarpingScale;
     }
     else
     {
@@ -366,8 +279,6 @@ float3 EvaluateLightingPerVertex(float3 objectPositionWS, float3 positionWS, flo
         : 0.0f;
 #endif
 
-    // Premultiply UVs by W component to reverse the perspective divide that the hardware will automatically perform when interpolating varying attributes.
-    lighting *= affineWarpingScale;
 #endif
 
 #endif
@@ -375,7 +286,7 @@ float3 EvaluateLightingPerVertex(float3 objectPositionWS, float3 positionWS, flo
     return lighting;
 }
 
-float3 EvaluateLightingPerPixel(float3 positionWS, float3 normalWS, float3 vertexLighting, float2 lightmapUV, float affineWarpingScaleInverse)
+float3 EvaluateLightingPerPixel(float3 positionWS, float3 normalWS, float3 vertexLighting, float2 lightmapUV)
 {
     float3 lighting = 0.0f;
 
@@ -383,7 +294,7 @@ float3 EvaluateLightingPerPixel(float3 positionWS, float3 normalWS, float3 verte
 #if defined(_LIGHTING_BAKED_ON) || defined(_VERTEX_COLOR_MODE_LIGHTING) || defined(_VERTEX_COLOR_MODE_SPLIT_COLOR_AND_LIGHTING) || defined(_LIGHTING_DYNAMIC_ON)
     if (_LightingIsEnabled > 0.5f)
     {
-        lighting = vertexLighting * affineWarpingScaleInverse;
+        lighting = vertexLighting;
     }
 #endif
 #elif defined(_SHADING_EVALUATION_MODE_PER_PIXEL)
@@ -406,7 +317,7 @@ float3 EvaluateLightingPerPixel(float3 positionWS, float3 normalWS, float3 verte
 #endif
 
 #if defined(_VERTEX_COLOR_MODE_LIGHTING) || defined(_VERTEX_COLOR_MODE_SPLIT_COLOR_AND_LIGHTING)
-        lighting += vertexLighting * affineWarpingScaleInverse;
+        lighting += vertexLighting;
 #endif
 
 #if defined(_LIGHTING_DYNAMIC_ON)
@@ -467,7 +378,7 @@ float3 ApplyDecals(float3 color, float2 positionSS)
 #define _FOG_EVALUATION_MODE_PER_PIXEL
 #endif
 
-float4 EvaluateFogPerVertex(float3 objectPositionWS, float3 objectPositionVS, float3 positionWS, float3 positionVS, float affineWarpingScale, float fogWeight, float3 precisionColor, float3 precisionColorInverse)
+float4 EvaluateFogPerVertex(float3 objectPositionWS, float3 objectPositionVS, float3 positionWS, float3 positionVS, float fogWeight, float3 precisionColor, float3 precisionColorInverse)
 {
     float4 fog = 0.0f;
 
@@ -525,8 +436,6 @@ float4 EvaluateFogPerVertex(float3 objectPositionWS, float3 objectPositionVS, fl
 
         fog = float4(fogColor, fogAlpha);
 
-        // Premultiply UVs by W component to reverse the perspective divide that the hardware will automatically perform when interpolating varying attributes.
-        fog *= affineWarpingScale;
     }
 #endif
 
@@ -576,14 +485,14 @@ float ApplyAlphaBlendTransformToFog(float fogAlpha, float colorAlpha)
     return fogAlpha;
 }
 
-float4 EvaluateFogPerPixel(float3 positionWS, float3 positionVS, float2 positionSS, float4 vertexFog, float affineWarpingScaleInverse, float fogWeight, float3 precisionColor, float3 precisionColorInverse)
+float4 EvaluateFogPerPixel(float3 positionWS, float3 positionVS, float2 positionSS, float4 vertexFog, float fogWeight, float3 precisionColor, float3 precisionColorInverse)
 {
     float3 fogColor = 0.0f;
     float fogAlpha = 0.0f;
 
 #if defined(_FOG_EVALUATION_MODE_PER_VERTEX)
-    fogColor = vertexFog.rgb * affineWarpingScaleInverse;
-    fogAlpha = vertexFog.a * affineWarpingScaleInverse;
+    fogColor = vertexFog.rgb;
+    fogAlpha = vertexFog.a;
 #elif defined(_FOG_EVALUATION_MODE_PER_PIXEL)
     FogFalloffData fogFalloffDataLayer0 = EvaluateFogFalloffData(positionWS, _WorldSpaceCameraPos, positionVS, _FogFalloffMode, _FogHeightFalloffMirrored == 1, _FogDistanceScaleBias, _FogFalloffCurvePower);
     float4 fogFalloffColorLayer0 = EvaluateFogFalloffColorPerPixel(fogFalloffDataLayer0);

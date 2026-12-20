@@ -36,6 +36,10 @@ void ClipHoles(float2 uv)
 }
 #endif
 
+TEXTURE2D(_BakedLightingTex);
+SAMPLER(sampler_BakedLightingTex);
+float _UseBakedLightingTex;
+
 struct Attributes
 {
     float4 positionOS : POSITION;
@@ -65,7 +69,7 @@ struct AttributesMeta
 struct Varyings
 {
     float4 vertex : SV_POSITION;
-    float3 uvw : TEXCOORD0;
+    float2 uv : TEXCOORD0;
     float3 positionVS : TEXCOORD1;
     float3 positionWS : TEXCOORD2;
     float3 normalWS : TEXCOORD3;
@@ -77,7 +81,7 @@ struct Varyings
 struct VaryingsDepthOnly
 {
     float4 vertex : SV_POSITION;
-    float3 uvw : TEXCOORD0;
+    float2 uv : TEXCOORD0;
 };
 
 #if defined(METAPASS)
@@ -254,9 +258,6 @@ VertexPositionInputs GetVertexPositionInputs(float3 positionOS)
 
     input.positionWS = TransformObjectToWorld(positionOS);
     input.positionVS = TransformWorldToView(input.positionWS);
-
-    ApplyGeometryPushbackToPosition(input.positionWS, input.positionVS, _GeometryPushbackParameters);
-
     input.positionCS = TransformWorldToHClip(input.positionWS);
 
     float4 ndc = input.positionCS * 0.5f;
@@ -279,8 +280,8 @@ Varyings TerrainLitPassVert(Attributes v)
     o.normalWS = TransformObjectToWorldNormal(v.normalOS);
 
     // PSX Standard Material Transforms:
-    o.vertex = ApplyPrecisionGeometryToPositionCS(vertexPositionInputs.positionWS, vertexPositionInputs.positionVS, vertexPositionInputs.positionCS, _PrecisionGeometryOverrideMode, _PrecisionGeometryOverrideParameters);
-    o.uvw = ApplyAffineTextureWarpingToUVW(v.uv, o.vertex.w, _AffineTextureWarpingWeight);
+    o.vertex = ApplyRasterPrecision(vertexPositionInputs.positionWS, vertexPositionInputs.positionVS, vertexPositionInputs.positionCS);
+    o.uv = v.uv;
     if (_PSXDecalPass == PSX_DECAL_DEPTH) return o;
 
     float3 precisionColor;
@@ -294,8 +295,8 @@ Varyings TerrainLitPassVert(Attributes v)
 
     float4 vertexColor = 0.0f; // Terrain does not support vertex color based lighting.
     float2 lightmapUV = v.uv * unity_LightmapST.xy + unity_LightmapST.zw;
-    o.lighting = EvaluateLightingPerVertex(vertexPositionInputs.objectPositionWS, vertexPositionInputs.positionWS, o.normalWS, vertexColor, lightmapUV, o.uvw.z);
-    o.fog = EvaluateFogPerVertex(vertexPositionInputs.objectPositionWS, vertexPositionInputs.objectPositionVS, vertexPositionInputs.positionWS, vertexPositionInputs.positionVS, o.uvw.z, _FogWeight, precisionColor, precisionColorInverse);
+    o.lighting = EvaluateLightingPerVertex(vertexPositionInputs.objectPositionWS, vertexPositionInputs.positionWS, o.normalWS, vertexColor, lightmapUV);
+    o.fog = EvaluateFogPerVertex(vertexPositionInputs.objectPositionWS, vertexPositionInputs.objectPositionVS, vertexPositionInputs.positionWS, vertexPositionInputs.positionVS, _FogWeight, precisionColor, precisionColorInverse);
 
     return o;
 }
@@ -305,13 +306,9 @@ half4 TerrainLitPassFrag(Varyings i) : SV_TARGET
 {
     float2 positionSS = i.vertex.xy;
 
-    // Remember, we multipled all interpolated vertex values by positionCS.w in order to counter contemporary hardware's perspective correct interpolation.
-    // We need to post multiply all interpolated vertex values by the interpolated positionCS.w (stored in uvw.z) component to "normalize" the interpolated values.
-    float interpolatorNormalization = 1.0f / i.uvw.z;
-
     float3 normalWS = normalize(i.normalWS);
 
-    float2 uv = i.uvw.xy * interpolatorNormalization;
+    float2 uv = i.uv;
     float4 uvMainAndLM = float4(uv, uv * unity_LightmapST.xy + unity_LightmapST.zw);
 
     if (_PSXDecalPass == PSX_DECAL_DEPTH)
@@ -413,11 +410,21 @@ half4 TerrainLitPassFrag(Varyings i) : SV_TARGET
         return color;
     }
 
-    float3 lighting = EvaluateLightingPerPixel(i.positionWS, normalWS, i.lighting, uvMainAndLM.zw, interpolatorNormalization);
-    lighting = ApplyLightingClampModeToLighting(lighting);
-    color = ApplyLightingToColor(lighting, color);
+    if (_UseBakedLightingTex > 0.5f)
+    {
+        if (_LightingIsEnabled > 0.5f)
+        {
+            float3 baked = SAMPLE_TEXTURE2D(_BakedLightingTex, sampler_BakedLightingTex, uv).rgb;
+            color.rgb *= ApplyLightingClampModeToLighting(baked * _VertexColorLightingMultiplier);
+        }
+    }
+    else
+    {
+        float3 lighting = EvaluateLightingPerPixel(i.positionWS, normalWS, i.lighting, uvMainAndLM.zw);
+        color = ApplyLightingToColor(ApplyLightingClampModeToLighting(lighting), color);
+    }
 
-    float4 fog = EvaluateFogPerPixel(i.positionWS, i.positionVS, positionSS, i.fog, interpolatorNormalization, _FogWeight, precisionColor, precisionColorInverse);
+    float4 fog = EvaluateFogPerPixel(i.positionWS, i.positionVS, positionSS, i.fog, _FogWeight, precisionColor, precisionColorInverse);
     color = ApplyFogToColorSplatmap(color, fog, positionSS);
 
 #ifndef _OUTPUT_HDR
@@ -458,8 +465,8 @@ VaryingsDepthOnly TerrainLitPassVertDepthOnly(AttributesDepthOnly v)
     // o.vertex.y *= 0.9f;
 
     // PSX Standard Material Transforms:
-    o.vertex = ApplyPrecisionGeometryToPositionCS(vertexPositionInputs.positionWS, vertexPositionInputs.positionVS, vertexPositionInputs.positionCS, _PrecisionGeometryOverrideMode, _PrecisionGeometryOverrideParameters);
-    o.uvw = ApplyAffineTextureWarpingToUVW(v.uv, o.vertex.w, _AffineTextureWarpingWeight);
+    o.vertex = ApplyRasterPrecision(vertexPositionInputs.positionWS, vertexPositionInputs.positionVS, vertexPositionInputs.positionCS);
+    o.uv = v.uv;
 
     return o;
 }
@@ -467,11 +474,7 @@ VaryingsDepthOnly TerrainLitPassVertDepthOnly(AttributesDepthOnly v)
 // Used in Standard Terrain shader SceneSelectionPass
 half4 TerrainLitPassFragDepthOnly(VaryingsDepthOnly i) : SV_TARGET
 {
-    // Remember, we multipled all interpolated vertex values by positionCS.w in order to counter contemporary hardware's perspective correct interpolation.
-    // We need to post multiply all interpolated vertex values by the interpolated positionCS.w (stored in uvw.z) component to "normalize" the interpolated values.
-    float interpolatorNormalization = 1.0f / i.uvw.z;
-
-    float2 uv = i.uvw.xy * interpolatorNormalization;
+    float2 uv = i.uv;
     float4 uvMainAndLM = float4(uv, uv * unity_LightmapST.xy + unity_LightmapST.zw);
 
 #ifdef _ALPHATEST_ON
