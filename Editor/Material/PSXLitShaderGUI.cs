@@ -7,6 +7,23 @@ namespace HauntedPSX.RenderPipelines.PSX.Editor
 {
     internal class PSXLitShaderGUI : BaseShaderGUI
     {
+        MaterialProperty detailMapping, detailTex, detailContrast, detailFadeStart, detailFadeEnd;
+
+        void DrawDiffuseDetail()
+        {
+            if (detailMapping == null) return;
+            materialEditor.ShaderProperty(detailMapping, new GUIContent("Detail Mapping",
+                "Mesh UV uses independent tiling. World Triplanar repeats per world unit on each axis."));
+            if (!detailMapping.hasMixedValue && detailMapping.floatValue == 0f) return;
+
+            materialEditor.TexturePropertySingleLine(new GUIContent("Greyscale Detail",
+                "Use a repeating linear texture (sRGB off). Red 0.5 leaves diffuse unchanged."), detailTex);
+            materialEditor.TextureScaleOffsetProperty(detailTex);
+            materialEditor.ShaderProperty(detailContrast, "Contrast");
+            materialEditor.ShaderProperty(detailFadeStart, "Fade Start (m)");
+            materialEditor.ShaderProperty(detailFadeEnd, "Fade End (m)");
+        }
+
         MaterialProperty bloomEmission;
         MaterialProperty glossMask, specular, specularColor, specularStrength, specularPower, reflectionStrength;
 
@@ -20,6 +37,11 @@ namespace HauntedPSX.RenderPipelines.PSX.Editor
             specularStrength = FindProperty("_SpecularStrength", properties, false);
             specularPower = FindProperty("_SpecularPower", properties, false);
             reflectionStrength = FindProperty("_ReflectionStrength", properties, false);
+            detailMapping = FindProperty("_DetailMapping", properties, false);
+            detailTex = FindProperty("_DetailTex", properties, false);
+            detailContrast = FindProperty("_DetailContrast", properties, false);
+            detailFadeStart = FindProperty("_DetailFadeStart", properties, false);
+            detailFadeEnd = FindProperty("_DetailFadeEnd", properties, false);
             bloomEmission = FindProperty("_BloomEmission", properties, false);
         }
 
@@ -70,6 +92,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Editor
                 using (new EditorGUI.DisabledScope(reflectionProp.floatValue == 0))
                     materialEditor.ShaderProperty(reflectionStrength, reflectionStrength.displayName);
             PSXMaterialUtils.DrawTileOffset(materialEditor, mainTexProp);
+            DrawDiffuseDetail();
         }
 
         // material main advanced options

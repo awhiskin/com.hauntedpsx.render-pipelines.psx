@@ -8,6 +8,37 @@
 #include "Packages/com.hauntedpsx.render-pipelines.psx/Runtime/ShaderLibrary/MaterialFunctions.hlsl"
 
 
+float SampleDiffuseDetail(float2 uv)
+{
+    return SAMPLE_TEXTURE2D(_DetailTex, sampler_DetailTex, TRANSFORM_TEX(uv, _DetailTex)).r;
+}
+
+float DiffuseDetailMultiplier(float2 uv, float3 positionWS, float3 normalWS)
+{
+    // Uniform material branches keep disabled materials free of detail fetches
+    // without multiplying PSXLit's shader variants.
+    UNITY_BRANCH if (_DetailMapping < 0.5)
+        return 1.0;
+
+    float grey;
+    UNITY_BRANCH if (_DetailMapping > 1.5)
+    {
+        float3 weights = normalWS * normalWS;
+        weights *= weights;
+        weights /= max(dot(weights, float3(1, 1, 1)), 1e-5);
+        grey = dot(weights, float3(SampleDiffuseDetail(positionWS.zy),
+                                   SampleDiffuseDetail(positionWS.xz),
+                                   SampleDiffuseDetail(positionWS.xy)));
+    }
+    else
+        grey = SampleDiffuseDetail(uv);
+
+    float start = max(0.0, _DetailFadeStart);
+    float fade = smoothstep(start, max(start + 0.001, _DetailFadeEnd),
+                            distance(positionWS, _WorldSpaceCameraPos));
+    return 1.0 + (2.0 * grey - 1.0) * saturate(_DetailContrast) * (1.0 - fade);
+}
+
 // Simply rely on dead code removal to strip unused attributes and varyings from shaders.
 // Manually stripping with ifdefing made the shader harder to read.
 struct Attributes
@@ -139,6 +170,8 @@ half4 LitPassFragment(Varyings i, FRONT_FACE_TYPE cullFace : FRONT_FACE_SEMANTIC
     // We use depth prepass for scene selection in the editor, this code allow to output the outline correctly
     return float4(_ObjectId, _PassValue, 1.0, 1.0);
 #endif
+
+    color.rgb *= DiffuseDetailMultiplier(uv, i.positionWS, normalWS);
 
     if (!_IsPSXQualityEnabled)
     {

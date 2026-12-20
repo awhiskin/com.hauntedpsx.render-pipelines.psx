@@ -5,6 +5,13 @@
 #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Macros.hlsl"
 
 CBUFFER_START(UnityPerMaterial)
+TEXTURE2D(_DetailTex);
+SAMPLER(sampler_DetailTex);
+float4 _DetailTex_ST;
+float _DetailMapping;
+float _DetailContrast;
+float _DetailFadeStart;
+float _DetailFadeEnd;
 TEXTURE2D(_MainTex);
 SAMPLER(sampler_MainTex);
 float4 _MainTex_ST;
