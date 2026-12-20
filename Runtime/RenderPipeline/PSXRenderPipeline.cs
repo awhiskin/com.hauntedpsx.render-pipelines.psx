@@ -350,6 +350,8 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
 
                     DrawOpaqueWithDecals(context, camera, ref cullingResults, rasterizationRT, rasterizationDepthStencilRT);
                     DrawMainTransparent(context, camera, ref cullingResults);
+                    if (isPSXQualityEnabled)
+                        DrawDistortion(context, camera, rasterizationRT, rasterizationDepthStencilRT, rasterizationWidth, rasterizationHeight);
 
                     cmd = CommandBufferPool.Get(PSXStringConstants.s_CommandBufferRenderPreUIOverlayStr);
                     if (isPSXQualityEnabled)
