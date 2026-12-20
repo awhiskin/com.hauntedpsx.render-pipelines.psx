@@ -221,22 +221,14 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                                              : (float)rasterizationWidth / rasterizationHeight;
                 }
 
-                bool rasterizationHistoryRequested = false;
-                bool rasterizationPreUICopyRequested = false;
-                {
-                    var accumulationMotionBlurVolumeSettings = VolumeManager.instance.stack.GetComponent<AccumulationMotionBlurVolume>();
-                    if (!accumulationMotionBlurVolumeSettings) accumulationMotionBlurVolumeSettings = AccumulationMotionBlurVolume.@default;
-
-                    rasterizationHistoryRequested = accumulationMotionBlurVolumeSettings.weight.value > 1e-5f;
-                    rasterizationPreUICopyRequested = rasterizationHistoryRequested && !accumulationMotionBlurVolumeSettings.applyToUIOverlay.value;
-                }
-
+                psxCamera.ResolveAccumulation(rasterizationWidth, rasterizationHeight);
+                var accumulation = psxCamera.accumulation;
                 psxCamera.UpdateBeginFrame(new PSXCamera.PSXCameraUpdateContext()
                 {
                     rasterizationWidth = rasterizationWidth,
                     rasterizationHeight = rasterizationHeight,
-                    rasterizationHistoryRequested = rasterizationHistoryRequested,
-                    rasterizationPreUICopyRequested = rasterizationPreUICopyRequested,
+                    rasterizationHistoryRequested = accumulation != null,
+                    rasterizationPreUICopyRequested = accumulation && !accumulation.applyToUIOverlay.value,
                     rasterizationRandomWriteRequested = IsComputeShaderSupportedPlatform(),
                     rasterizationDepthBufferRequested = EvaluateIsDepthBufferEnabledFromVolume()
                 });
@@ -1361,18 +1353,15 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
         {
             using (new ProfilingScope(cmd, PSXProfilingSamplers.s_DrawAccumulationMotionBlurPreUIOverlay))
             {
-                var volumeSettings = VolumeManager.instance.stack.GetComponent<AccumulationMotionBlurVolume>();
-                if (!volumeSettings) volumeSettings = AccumulationMotionBlurVolume.@default;
-
-                if (volumeSettings.weight.value <= 1e-5f)
+                var volumeSettings = psxCamera.accumulation;
+                if (volumeSettings && !volumeSettings.applyToUIOverlay.value)
                 {
-                    psxCamera.ResetAccumulationMotionBlurFrameCount();
-                }
-
-                if ((psxCamera.GetCameraAccumulationMotionBlurFrameCount() > 0) && (!volumeSettings.applyToUIOverlay.value))
-                {
-                    PSXRenderPipeline.PushAccumulationMotionBlurParameters(psxCamera, cmd, volumeSettings);
-                    PSXRenderPipeline.DrawFullScreenQuad(cmd, accumulationMotionBlurMaterial);
+                    // Seed history before the overlay even when there is no previous frame to blend.
+                    if (psxCamera.GetCameraAccumulationMotionBlurFrameCount() > 0)
+                    {
+                        PSXRenderPipeline.PushAccumulationMotionBlurParameters(psxCamera, cmd, volumeSettings);
+                        PSXRenderPipeline.DrawFullScreenQuad(cmd, accumulationMotionBlurMaterial);
+                    }
 
                     RTHandle rasterizationCurrentRT = psxCamera.GetCurrentFrameRT((int)PSXCameraFrameHistoryType.Rasterization);
                     RTHandle rasterizationPreUICopyRT = psxCamera.GetCurrentFrameRT((int)PSXCameraFrameHistoryType.RasterizationPreUICopy);
@@ -1392,15 +1381,8 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
         {
             using (new ProfilingScope(cmd, PSXProfilingSamplers.s_DrawAccumulationMotionBlurPostUIOverlay))
             {
-                var volumeSettings = VolumeManager.instance.stack.GetComponent<AccumulationMotionBlurVolume>();
-                if (!volumeSettings) volumeSettings = AccumulationMotionBlurVolume.@default;
-
-                if (volumeSettings.weight.value <= 1e-5f)
-                {
-                    psxCamera.ResetAccumulationMotionBlurFrameCount();
-                }
-
-                if ((psxCamera.GetCameraAccumulationMotionBlurFrameCount() > 0) && volumeSettings.applyToUIOverlay.value)
+                var volumeSettings = psxCamera.accumulation;
+                if (volumeSettings && volumeSettings.applyToUIOverlay.value && psxCamera.GetCameraAccumulationMotionBlurFrameCount() > 0)
                 {
                     PSXRenderPipeline.PushAccumulationMotionBlurParameters(psxCamera, cmd, volumeSettings);
                     PSXRenderPipeline.DrawFullScreenQuad(cmd, accumulationMotionBlurMaterial);
@@ -1412,10 +1394,8 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
         {
             using (new ProfilingScope(cmd, PSXProfilingSamplers.s_DrawAccumulationMotionBlurFinalBlit))
             {
-                var volumeSettings = VolumeManager.instance.stack.GetComponent<AccumulationMotionBlurVolume>();
-                if (!volumeSettings) volumeSettings = AccumulationMotionBlurVolume.@default;
-
-                if ((psxCamera.GetCameraAccumulationMotionBlurFrameCount() > 0) && (!volumeSettings.applyToUIOverlay.value))
+                var volumeSettings = psxCamera.accumulation;
+                if (volumeSettings && !volumeSettings.applyToUIOverlay.value)
                 {
                     // Copy our pre-ui data back to the current RT so that it will get correctly swapped into the history back buffer for sampling next frame.
                     RTHandle rasterizationPreUICopyRT = psxCamera.GetCurrentFrameRT((int)PSXCameraFrameHistoryType.RasterizationPreUICopy);

@@ -59,9 +59,21 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
             cameraAccumulationMotionBlurBufferCount = 0;
         }
 
-        internal void ResetAccumulationMotionBlurFrameCount()
+        internal AccumulationMotionBlurVolume accumulation { get; private set; }
+        private Vector2Int historySize;
+
+        internal void ResolveAccumulation(int width, int height)
         {
-            cameraAccumulationMotionBlurFrameCount = 0;
+            var settings = camera.TryGetComponent<PSXCameraAccumulation>(out var source) && source.isActiveAndEnabled
+                ? source.EvaluateAccumulation()
+                : VolumeManager.instance.stack.GetComponent<AccumulationMotionBlurVolume>();
+            if (settings && settings.weight.value <= 1e-5f) settings = null;
+
+            var size = new Vector2Int(width, height);
+            if (!settings || settings != accumulation || historySize != size)
+                cameraAccumulationMotionBlurFrameCount = 0;
+            accumulation = settings;
+            historySize = size;
         }
 
         /// <summary>
@@ -166,7 +178,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
         {
             isFirstFrame = false;
             ++cameraFrameCount;
-            ++cameraAccumulationMotionBlurFrameCount;
+            if (accumulation) ++cameraAccumulationMotionBlurFrameCount;
         }
 
         void EnsureRasterizationRT(PSXCameraUpdateContext context)
@@ -201,6 +213,9 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
         void EnsureRasterizationPreUIRT(PSXCameraUpdateContext context)
         {
             bool rasterizationPreUIRTAllocated = (GetCurrentFrameRT((int)PSXCameraFrameHistoryType.RasterizationPreUICopy) != null);
+
+            if (rasterizationPreUIRTAllocated != context.rasterizationPreUICopyRequested)
+                cameraAccumulationMotionBlurFrameCount = 0;
 
             if (context.rasterizationPreUICopyRequested)
             {
