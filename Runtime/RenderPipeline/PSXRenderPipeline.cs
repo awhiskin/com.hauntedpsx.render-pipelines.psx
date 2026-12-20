@@ -375,7 +375,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                 {
                     PushGlobalPostProcessingParameters(camera, cmd, rasterizationRT, rasterizationWidth, rasterizationHeight, cameraAspectModeUVScaleBias);
                     PushCompressionParameters(camera, cmd, m_Asset, rasterizationRT, compressionCSKernels);
-                    PSXRenderPipeline.DrawFullScreenQuad(cmd, finalBlitMaterial);
+                    DrawFinalOutput(cmd, isPSXQualityEnabled);
 
                     TryDrawAccumulationMotionBlurFinalBlit(psxCamera, cmd, camera.targetTexture, copyColorRespectFlipYMaterial);
                 }
@@ -391,6 +391,23 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
 
                 UnityEngine.Rendering.RenderPipeline.EndCameraRendering(context, camera);
             }
+        }
+
+        static readonly int OutputFilter = Shader.PropertyToID("_PS2Output");
+        static readonly int OutputField = Shader.PropertyToID("_PS2Field");
+
+        void DrawFinalOutput(CommandBuffer cmd, bool qualityEnabled)
+        {
+            var output = qualityEnabled ? VolumeManager.instance.stack.GetComponent<PS2OutputVolume>() : null;
+            bool filter = output && output.isEnabled.value;
+            if (filter)
+            {
+                cmd.SetGlobalVector(OutputFilter, new Vector4(output.upscaleSmoothing.value,
+                    output.flickerFilter.value, output.horizontalSoftness.value, output.colourBleed.value));
+                cmd.SetGlobalFloat(OutputField, output.interlaced.value ? (Time.frameCount & 1) : -1);
+            }
+            // Select exactly one pass. DrawFullScreenQuad draws all material passes.
+            cmd.DrawMesh(fullscreenMesh, Matrix4x4.identity, finalBlitMaterial, 0, filter ? 1 : 0);
         }
 
         private bool TryUpdateFrameCount(
