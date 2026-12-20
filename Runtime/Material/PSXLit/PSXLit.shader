@@ -6,6 +6,7 @@
         [HideInInspector] _VertexProbeParams("Probe blend and sun key", Vector) = (0,0,0,0)
         _MainTex("MainTex", 2D) = "white" {}
         _MainColor("MainColor", Color) = (1,1,1,1)
+        _BloomEmission("Bloom emission", Range(0, 12)) = 0
         _EmissionTexture("EmissionTexture", 2D) = "white" {}
         _EmissionColor("EmissionColor", Color) = (0,0,0,0)
         _EmissionBakedMultiplier("EmissionBakedMultiplier", Float) = 1.0
@@ -111,6 +112,32 @@
 
             #include "Packages/com.hauntedpsx.render-pipelines.psx/Runtime/Material/PSXLit/PSXLitInput.hlsl"
             #include "Packages/com.hauntedpsx.render-pipelines.psx/Runtime/Material/PSXLit/PSXLitPass.hlsl"            
+            ENDHLSL
+        }
+
+        Pass
+        {
+            Name "PSXEmission"
+            Tags { "LightMode" = "PSXEmission" }
+            Blend One One
+            ZWrite Off
+            Cull [_Cull]
+            HLSLPROGRAM
+            #pragma target 3.0
+            #pragma vertex LitPassVertex
+            #pragma fragment LitPassFragment
+            #pragma multi_compile _FOG_COLOR_LUT_MODE_DISABLED _FOG_COLOR_LUT_MODE_TEXTURE2D_DISTANCE_AND_HEIGHT _FOG_COLOR_LUT_MODE_TEXTURECUBE
+            #pragma shader_feature _TEXTURE_FILTER_MODE_TEXTURE_IMPORT_SETTINGS _TEXTURE_FILTER_MODE_POINT _TEXTURE_FILTER_MODE_POINT_MIPMAPS _TEXTURE_FILTER_MODE_N64 _TEXTURE_FILTER_MODE_N64_MIPMAPS
+            #pragma shader_feature _ _VERTEX_COLOR_MODE_COLOR _VERTEX_COLOR_MODE_LIGHTING _VERTEX_COLOR_MODE_COLOR_BACKGROUND _VERTEX_COLOR_MODE_ALPHA_ONLY _VERTEX_COLOR_MODE_EMISSION _VERTEX_COLOR_MODE_EMISSION_AND_ALPHA_ONLY _VERTEX_COLOR_MODE_SPLIT_COLOR_AND_LIGHTING
+            #pragma shader_feature _SHADING_EVALUATION_MODE_PER_VERTEX _SHADING_EVALUATION_MODE_PER_PIXEL _SHADING_EVALUATION_MODE_PER_OBJECT
+            #pragma shader_feature _EMISSION
+            #pragma shader_feature _ALPHATEST_ON
+            #pragma shader_feature _FOG_ON
+            #pragma shader_feature _LOD_REQUIRES_ADJUSTMENT
+            #pragma multi_compile_instancing
+            #define PSX_EMISSION_PASS 1
+            #include "Packages/com.hauntedpsx.render-pipelines.psx/Runtime/Material/PSXLit/PSXLitInput.hlsl"
+            #include "Packages/com.hauntedpsx.render-pipelines.psx/Runtime/Material/PSXLit/PSXLitPass.hlsl"
             ENDHLSL
         }
 

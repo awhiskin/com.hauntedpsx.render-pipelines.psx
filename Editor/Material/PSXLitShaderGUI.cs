@@ -7,10 +7,13 @@ namespace HauntedPSX.RenderPipelines.PSX.Editor
 {
     internal class PSXLitShaderGUI : BaseShaderGUI
     {
+        MaterialProperty bloomEmission;
+
         // collect properties from the material properties
         public override void FindProperties(MaterialProperty[] properties)
         {
             base.FindProperties(properties);
+            bloomEmission = FindProperty("_BloomEmission", properties, false);
         }
 
         // material changed check
@@ -38,6 +41,9 @@ namespace HauntedPSX.RenderPipelines.PSX.Editor
         {
             base.DrawSurfaceInputs(material);
             DrawEmissionProperties(material);
+            if (bloomEmission != null)
+                materialEditor.ShaderProperty(bloomEmission, new GUIContent("Bloom Emission",
+                    "Extra HDR glow from the emission map, or the sprite colour for effects without a map. Zero disables it."));
             DrawReflectionProperties(material);
             PSXMaterialUtils.DrawTileOffset(materialEditor, mainTexProp);
         }

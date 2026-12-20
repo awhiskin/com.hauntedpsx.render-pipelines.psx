@@ -20,6 +20,12 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
             public Shader copyColorRespectFlipYPS;
             [Reload("Runtime/PostProcessing/Shaders/CRT.shader")]
             public Shader crtPS;
+
+            [Reload("Runtime/PostProcessing/Shaders/PSXBloom.shader")]
+            public Shader bloomPS;
+
+            [Reload("Runtime/PostProcessing/Shaders/PSXColorGrading.shader")]
+            public Shader gradingPS;
             [Reload("Runtime/PostProcessing/Shaders/Compression.compute")]
             public ComputeShader compressionCS;
 

@@ -16,7 +16,8 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
             FreeBleedPixelPerfect,
             LockedFitPixelPerfect,
             LockedFit,
-            Native
+            Native,
+            Anamorphic
         };
 
         [Serializable]
