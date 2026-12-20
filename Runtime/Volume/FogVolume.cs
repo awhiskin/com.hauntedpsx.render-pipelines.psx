@@ -57,6 +57,9 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
         public FogFalloffModeParameter fogFalloffMode = new FogFalloffModeParameter(FogFalloffMode.Planar);
         public FogBlendModeParameter blendMode = new FogBlendModeParameter(FogBlendMode.Over);
         public ColorParameter color = new ColorParameter(new Color(0.5f, 0.5f, 0.5f, 1.0f));
+        public ColorParameter sunColor = new ColorParameter(new Color(1f, 0.84f, 0.65f), false, false, true);
+        public ClampedFloatParameter directionalWeight = new ClampedFloatParameter(0f, 0f, 1f);
+        public ClampedFloatParameter sunGlare = new ClampedFloatParameter(0f, 0f, 1f);
         public FloatParameter precisionAlpha = new ClampedFloatParameter(1.0f, 0.0f, 1.0f);
         public TextureParameter precisionAlphaDitherTexture = new TextureParameter(null);
         public ClampedFloatParameter precisionAlphaDither = new ClampedFloatParameter(1.0f, 0.0f, 1.0f);

@@ -276,6 +276,15 @@ void ComputeAndFetchAlphaClippingParameters(out float alphaClippingDither, out f
     }
 }
 
+float3 DirectionalFogColor(float3 baseColor, float3 rayWS)
+{
+    if (_FogSun.w <= 0.0f)
+        return baseColor;
+
+    float facing = saturate(dot(SafeNormalize(rayWS), _FogSun.xyz));
+    return lerp(baseColor, _FogSunTint.rgb, _FogSun.w * facing * facing);
+}
+
 struct FogFalloffData
 {
     float falloff;
