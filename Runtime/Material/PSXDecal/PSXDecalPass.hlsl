@@ -44,6 +44,25 @@ float _PSXDecalNormalFadeAngle;
 float4 _PSXDecalAlphaClippingScaleBiasMinMax;
 float _PSXDecalEdgeFadeWidth;
 float _PSXDecalOpacity;
+float4 _PSXDecalShadowMap; // xy = dimensions (zero for colour decals), z = normalized bias
+
+// Compare before filtering so an empty neighbour cannot pull the caster behind the receiver.
+float ShadowCoverage(float2 uv, float receiver)
+{
+    float2 texel = uv * _PSXDecalShadowMap.xy - 0.5;
+    int2 lo = int2(floor(texel));
+    int2 hi = min(lo + 1, int2(_PSXDecalShadowMap.xy) - 1);
+    lo = max(lo, 0);
+    float4 depths = float4(
+        LOAD_TEXTURE2D(_PSXDecalTexture, lo).r,
+        LOAD_TEXTURE2D(_PSXDecalTexture, int2(hi.x, lo.y)).r,
+        LOAD_TEXTURE2D(_PSXDecalTexture, int2(lo.x, hi.y)).r,
+        LOAD_TEXTURE2D(_PSXDecalTexture, hi).r);
+    float4 covered = depths > (receiver + _PSXDecalShadowMap.z);
+    float2 f = frac(texel);
+    float2 rows = lerp(covered.xz, covered.yw, f.x);
+    return lerp(rows.x, rows.y, f.y);
+}
 
 struct Attributes
 {
@@ -111,7 +130,11 @@ DecalOutput DecalPassFragment(Varyings i)
 
     float2 decalUV = positionDS.xz + 0.5;
 
-    float4 decalColor = SAMPLE_TEXTURE2D(_PSXDecalTexture, sampler_PSXDecalTexture, decalUV) * _PSXDecalColor;
+    float4 decalColor = _PSXDecalColor;
+    if (_PSXDecalShadowMap.x > 0.0)
+        decalColor.a *= ShadowCoverage(decalUV, positionDS.y + 0.5);
+    else
+        decalColor *= SAMPLE_TEXTURE2D(_PSXDecalTexture, sampler_PSXDecalTexture, decalUV);
     decalColor.a *= edgeFade;
 
     float3 ddxWS = ddx(positionWS);

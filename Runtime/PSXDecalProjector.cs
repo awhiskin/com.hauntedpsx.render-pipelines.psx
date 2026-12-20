@@ -25,6 +25,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
         static readonly int s_DstBlendID = Shader.PropertyToID("_DstBlend");
         static readonly int s_BlendOpID = Shader.PropertyToID("_BlendOp");
         static readonly int s_VertexProbeLightingID = Shader.PropertyToID("_VertexProbeLighting");
+        static readonly int s_ShadowMapID = Shader.PropertyToID("_PSXDecalShadowMap");
         static readonly int s_VertexProbeParamsID = Shader.PropertyToID("_VertexProbeParams");
         const string k_MultiplyKeyword = "_DECAL_MULTIPLY";
         const string k_DitherKeyword = "_DECAL_DITHER";
@@ -45,6 +46,12 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
 
         [Tooltip("The decal texture to project.")]
         public Texture decalTexture;
+
+        [Tooltip("Treat the texture as light-space depth. Red stores projector-local Y + 0.5, with zero for empty texels.")]
+        public bool useShadowMap;
+
+        [Tooltip("Minimum caster-to-receiver separation in world units along the light ray.")]
+        [Min(0f)] public float shadowBias = 0.01f;
 
         [Tooltip("Tint color multiplied with the decal texture.")]
         public Color color = Color.white;
@@ -245,6 +252,9 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
             ApplyBlendMode();
             m_PropertyBlock.SetMatrix(PSXShaderIDs._PSXDecalWorldToDecal, GetWorldToDecalMatrix());
             m_PropertyBlock.SetTexture(PSXShaderIDs._PSXDecalTexture, decalTexture != null ? decalTexture : Texture2D.whiteTexture);
+            m_PropertyBlock.SetVector(s_ShadowMapID, useShadowMap && decalTexture != null
+                ? new Vector4(decalTexture.width, decalTexture.height, Mathf.Max(0f, shadowBias) / Mathf.Max(projectionDepth, 1e-5f), 0f)
+                : Vector4.zero);
             m_PropertyBlock.SetColor(PSXShaderIDs._PSXDecalColor, color);
             m_PropertyBlock.SetFloat(PSXShaderIDs._PSXDecalNormalFadeAngle, angleFade);
             m_PropertyBlock.SetVector(PSXShaderIDs._PSXDecalAlphaClippingScaleBiasMinMax, GetAlphaClippingScaleBiasMinMax());
