@@ -1,3 +1,28 @@
+# HPSXRP fork
+
+## Unreleased
+
+### Breaking changes and migration
+
+- The fork now targets Unity 6.4 (6000.4) with Render Pipelines Core 17.4.0. The Unity version notes in the upstream history apply to the original pipeline.
+- PSXLit, terrain and grass now snap screen positions to a 1/16-pixel grid. Affine texture warping, geometry pushback and geometry precision overrides have been removed. Update custom shaders that use the old helpers to use `ApplyRasterPrecision` and perspective-correct interpolation.
+- The final blit replaces CRT simulation. Remove obsolete CRT overrides from volume profiles. Aspect fitting and vertical orientation are preserved.
+- Cameras render at native resolution by default. To keep a low-resolution look, override the raster dimensions in CameraVolume and select a non-native aspect mode.
+
+### Added
+
+- CameraVolume supports anamorphic output and camera-wide texture filtering. Leave Bilinear Mipmaps unchecked to keep material settings. Forcing it on defaults to 8× anisotropy and a +0.5 mip bias.
+- The Vertex Light Baker supports vertex colours, per-renderer UV2 lightmaps, terrain lighting and probes for moving objects. Inspector bakes run asynchronously. See the [static lighting guide](README.md#static-lighting-in-unity-6) for setup and asset handling.
+- Projected decals can receive lighting and now composite on opaque surfaces before fog.
+- HDR emission, resolution-independent bloom and colour grading run before motion blur and HUD rendering.
+
+### Fixed
+
+- Additive PSXLit effects fade into fog without accumulating fog colour. Per-vertex fog applies opacity once.
+- Lightmap rebakes preserve mesh and texture file IDs for retained renderers and rebind textures after asset import.
+
+## Upstream history
+
 ---------------------------------------------------------------------------------------------------------------------------
 Bugfix PSXLit: **Flipbooks with non-square and / or non-power of two frame counts in X and Y now fully supported**
 ---------------------------------------------------------------------------------------------------------------------------
