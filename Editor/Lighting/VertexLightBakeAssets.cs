@@ -245,7 +245,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting.Editor
                 {
                     var texture = textures[m.renderer];
                     if (!retained.Contains(texture)) AssetDatabase.AddObjectToAsset(texture, data);
-                    lightmapped.Add(AddProxy(m, null, data, texture));
+                    lightmapped.Add(AddProxy(m, null, data, texture, baker.receiveLocalLights));
                     continue;
                 }
                 var colours = new Color32[m.lighting.Length];
@@ -282,6 +282,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting.Editor
                 Undo.RecordObject(material, "Vertex lighting terrain");
                 material.SetTexture(TerrainLightingProperty, texture);
                 if (material.HasProperty("_UseBakedLightingTex")) material.SetFloat("_UseBakedLightingTex", 1f);
+                SetLocalLights(material, baker.receiveLocalLights);
                 SetLightingFlags(material, baked: false, dynamic: false);
                 EditorUtility.SetDirty(material);
                 dirty.Add(material);
@@ -290,7 +291,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting.Editor
 
             int changed = 0;
             foreach (var mat in materials)
-                if (SetUpMaterial(mat)) { dirty.Add(mat); changed++; }
+                if (SetUpMaterial(mat, baker.receiveLocalLights)) { dirty.Add(mat); changed++; }
             int volumes = SetUpVolumes(scene, baker.overbright, dirty);
             AssetDatabase.SaveAssetIfDirty(data);
             foreach (var asset in dirty) AssetDatabase.SaveAssetIfDirty(asset);
@@ -332,6 +333,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting.Editor
             {
                 if (!m.HasProperty("_VertexColorMode") || !m.HasProperty("_LightingBaked")) continue;
                 Undo.RecordObject(m, "Clear vertex lighting");
+                SetLocalLights(m, false);
                 m.SetFloat("_VertexColorMode", (float)PSXMaterialUtils.VertexColorMode.Disabled);
                 m.SetFloat("_LightingBaked", 1f);
                 m.SetFloat("_LightingDynamic", 1f);
@@ -343,6 +345,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting.Editor
                 var m = t.materialTemplate;
                 if (t.gameObject.scene != scene || m == null || !m.HasProperty(TerrainLightingProperty) || m.GetTexture(TerrainLightingProperty) == null) continue;
                 Undo.RecordObject(m, "Clear vertex lighting");
+                SetLocalLights(m, false);
                 m.SetTexture(TerrainLightingProperty, null);
                 if (m.HasProperty("_UseBakedLightingTex")) m.SetFloat("_UseBakedLightingTex", 0f);
                 SetLightingFlags(m, baked: true, dynamic: true);
@@ -412,7 +415,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting.Editor
         /// Draws the unwrapped or grid-cut copy from a child in place of its own renderer, which is switched
         /// off. (ProBuilder puts its own mesh back in the MeshFilter whenever the object loads, so the copy can't go there.)
         /// </summary>
-        static VertexLitProxy AddProxy(VertexLightBake.MeshLighting m, Color32[] colours, VertexLightingData data, Texture2D lightmap = null)
+        static VertexLitProxy AddProxy(VertexLightBake.MeshLighting m, Color32[] colours, VertexLightingData data, Texture2D lightmap = null, bool localLights = false)
         {
             var renderer = m.renderer;
             var mesh = m.source;
@@ -432,7 +435,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting.Editor
             r.receiveShadows = renderer.receiveShadows;
             r.renderingLayerMask = renderer.renderingLayerMask;
             var proxy = go.AddComponent<VertexLitProxy>();
-            if (lightmap != null) proxy.SetLightmap(lightmap);
+            if (lightmap != null) proxy.SetLightmap(lightmap, localLights);
             go.hideFlags = HideFlags.NotEditable;
             SceneVisibilityManager.instance.DisablePicking(go, false); // clicks land on the ProBuilder object
 
@@ -518,17 +521,23 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting.Editor
             return mesh;
         }
 
-        /// <summary>Sets an HPSXRP material to light from vertex colours only. Returns false for other shaders, or if it already was.</summary>
-        static bool SetUpMaterial(Material m)
+        static void SetLocalLights(Material m, bool enabled)
+        {
+            if (m.HasProperty("_ReceiveBakeLights")) m.SetFloat("_ReceiveBakeLights", enabled ? 1f : 0f);
+        }
+
+        static bool SetUpMaterial(Material m, bool localLights)
         {
             if (!m.HasProperty("_VertexColorMode") || !m.HasProperty("_LightingBaked") || !m.HasProperty("_LightingDynamic")) return false;
             const float lighting = (float)PSXMaterialUtils.VertexColorMode.Lighting;
-            if (m.GetFloat("_VertexColorMode") == lighting && m.GetFloat("_LightingBaked") == 0f && m.GetFloat("_LightingDynamic") == 0f) return false;
+            if (m.GetFloat("_VertexColorMode") == lighting && m.GetFloat("_LightingBaked") == 0f && m.GetFloat("_LightingDynamic") == 0f &&
+                (!m.HasProperty("_ReceiveBakeLights") || (m.GetFloat("_ReceiveBakeLights") > 0.5f) == localLights)) return false;
             Undo.RecordObject(m, "Vertex lighting material");
             m.SetFloat("_VertexColorMode", lighting);
-            // Unity's lightmaps and probes would add to the bake; realtime lights would light it twice (the sun is in the bake).
+            // Keep probes and the full dynamic loop off. The bake already includes the sun.
             m.SetFloat("_LightingBaked", 0f);
             m.SetFloat("_LightingDynamic", 0f);
+            SetLocalLights(m, localLights);
             PSXMaterialUtils.SetMaterialKeywords(m);
             EditorUtility.SetDirty(m);
             return true;

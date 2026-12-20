@@ -9,6 +9,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting
     public class VertexLitProxy : MonoBehaviour
     {
         [SerializeField, HideInInspector] Texture2D lightmap;
+        [SerializeField, HideInInspector] bool receiveLocalLights = true;
         public Texture2D Lightmap => lightmap;
 
         // Property blocks are not serialized. Rebind the scene's texture on load without
@@ -18,12 +19,19 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting
             if (lightmap != null) SetLightmap(lightmap);
         }
 
+        public void SetLightmap(Texture2D texture, bool localLights)
+        {
+            receiveLocalLights = localLights;
+            SetLightmap(texture);
+        }
+
         public void SetLightmap(Texture2D texture)
         {
             lightmap = texture;
             var renderer = GetComponent<MeshRenderer>();
             var block = new MaterialPropertyBlock();
             renderer.GetPropertyBlock(block);
+            block.SetFloat("_ReceiveBakeLights", receiveLocalLights ? 1f : 0f);
             block.SetTexture("_SceneLightmap", texture);
             block.SetFloat("_UseSceneLightmap", 1f);
             renderer.SetPropertyBlock(block);

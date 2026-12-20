@@ -4,6 +4,7 @@ Shader "Hidden/PSX/PSXTerrain (Base Pass)"
     {
         [HideInInspector][NoScaleOffset] _BakedLightingTex("Baked terrain lighting", 2D) = "black" {}
         [HideInInspector] _UseBakedLightingTex("Use baked terrain lighting", Float) = 0
+        [HideInInspector] _ReceiveBakeLights("Realtime local lights over bake", Float) = 1
         // used in fallback on old cards & base map
         [HideInInspector] _MainTex("BaseMap (RGB)", 2D) = "grey" {}
         [HideInInspector] _BaseColor("Main Color", Color) = (1,1,1,1)

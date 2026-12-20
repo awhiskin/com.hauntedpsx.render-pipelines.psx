@@ -166,12 +166,19 @@ half4 LitPassFragment(Varyings i, FRONT_FACE_TYPE cullFace : FRONT_FACE_SEMANTIC
         if (_LightingIsEnabled > 0.5f)
         {
             float3 baked = SAMPLE_TEXTURE2D(_SceneLightmap, sampler_SceneLightmap, i.lightmapUV).rgb;
-            color.rgb *= ApplyLightingClampModeToLighting(baked * _VertexColorLightingMultiplier);
+            float3 lighting = baked * _VertexColorLightingMultiplier;
+            if (_ReceiveBakeLights > 0.5f)
+                lighting += BakeLocalLighting(i.positionWS, normalWS);
+            color.rgb *= ApplyLightingClampModeToLighting(lighting);
         }
     }
     else
     {
         float3 lighting = EvaluateLightingPerPixel(i.positionWS, normalWS, i.lighting, i.lightmapUV);
+#if defined(_VERTEX_COLOR_MODE_LIGHTING) && !defined(_LIGHTING_DYNAMIC_ON)
+        if (_ReceiveBakeLights > 0.5f)
+            lighting += BakeLocalLighting(i.positionWS, normalWS);
+#endif
         color = ApplyLightingToColor(ApplyLightingClampModeToLighting(lighting), color);
     }
 

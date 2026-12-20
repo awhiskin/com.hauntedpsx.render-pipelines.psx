@@ -56,6 +56,9 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting
         [Tooltip("The brightest light a sample can hold, as a multiple of white. Baking sets the volume's Vertex Color Lighting Multiplier to this.")]
         [Min(1f)] public float overbright = 2f;
 
+        [Tooltip("Add realtime point and spot lights over the bake. Bake again to apply this setting.")]
+        public bool receiveLocalLights = true;
+
         [Header("Rays")]
         [Tooltip("How far (m) rays start off the surface, so a surface doesn't shadow itself.")]
         [Min(0.001f)] public float rayBias = 0.05f;

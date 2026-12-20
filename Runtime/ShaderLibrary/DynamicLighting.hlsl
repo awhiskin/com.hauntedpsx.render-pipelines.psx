@@ -224,7 +224,7 @@ half3 LightingWrappedLighting(half3 lightColor, half3 lightDir, half3 normal)
     return lightColor * INV_PI * saturate(NdotL * wrapCorrectionInverse + wrapCorrectionInverse);
 }
 
-half3 EvaluateDynamicLighting(float3 positionWS, half3 normalWS, half4 shadowMask)
+half3 EvaluateDynamicLighting(float3 positionWS, half3 normalWS, half4 shadowMask, bool localOnly)
 {
 	half3 outgoingRadiance = 0.0h;
 	uint lightsCount = GetAdditionalLightsCount();
@@ -238,7 +238,10 @@ half3 EvaluateDynamicLighting(float3 positionWS, half3 normalWS, half4 shadowMas
         if (lightIndex < lightsCount)
 #endif
         {
-            Light light = GetAdditionalLight(lightIndex, positionWS, shadowMask);
+            int index = GetPerObjectLightIndex(lightIndex);
+            if (localOnly && (_AdditionalLightsPosition[index].w == 0 || _AdditionalLightOcclusionProbeChannel[index].z == 0))
+                continue;
+            Light light = GetAdditionalPerObjectLight(index, positionWS, shadowMask);
             half3 lightColor = light.color * light.distanceAttenuation;
 
         #if defined(_BRDF_MODE_LAMBERT)
@@ -249,6 +252,18 @@ half3 EvaluateDynamicLighting(float3 positionWS, half3 normalWS, half4 shadowMas
         }
     }
     return outgoingRadiance;
+}
+
+half3 EvaluateDynamicLighting(float3 positionWS, half3 normalWS, half4 shadowMask)
+{
+    return EvaluateDynamicLighting(positionWS, normalWS, shadowMask, false);
+}
+
+float3 BakeLocalLighting(float3 positionWS, half3 normalWS)
+{
+    if (_DynamicLightingMultiplier <= 0.0f || _LightingIsEnabled == 0)
+        return 0;
+    return EvaluateDynamicLighting(positionWS, normalWS, 1.0h, true) * _DynamicLightingMultiplier;
 }
 
 #endif

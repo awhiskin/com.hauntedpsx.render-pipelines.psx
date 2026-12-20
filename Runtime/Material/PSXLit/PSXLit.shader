@@ -4,6 +4,7 @@
     {
         [HideInInspector][PerRendererData] _SceneLightmap("Baked mesh lighting", 2D) = "white" {}
         [HideInInspector][PerRendererData] _UseSceneLightmap("Use baked mesh lighting", Float) = 0
+        [HideInInspector] _ReceiveBakeLights("Realtime local lights over bake", Float) = 0
         [HideInInspector] _VertexProbeLighting("Ambient RGB and sun visibility", Vector) = (0,0,0,1)
         [HideInInspector] _VertexProbeParams("Probe blend and sun key", Vector) = (0,0,0,0)
         _MainTex("MainTex", 2D) = "white" {}
