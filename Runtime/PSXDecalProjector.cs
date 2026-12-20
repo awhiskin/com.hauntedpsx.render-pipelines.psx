@@ -44,7 +44,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
         public DecalBlendMode blendMode = DecalBlendMode.Blend;
 
         [Tooltip("The decal texture to project.")]
-        public Texture2D decalTexture;
+        public Texture decalTexture;
 
         [Tooltip("Tint color multiplied with the decal texture.")]
         public Color color = Color.white;
@@ -117,6 +117,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
 
         void OnDestroy()
         {
+            CoreUtils.Destroy(m_CubeMesh);
             if (m_Material != null)
             {
                 CoreUtils.Destroy(m_Material);
