@@ -546,9 +546,17 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                 // We also have things like the post processing toggle in the scene view. 
 
                 var cameraSettings = VolumeManager.instance.stack.GetComponent<CameraVolume>();
-                var filter = cameraSettings ? cameraSettings.bilinearMipmaps : CameraVolume.@default.bilinearMipmaps;
-                // Reset for every camera. Zero preserves the material's filter mode.
-                cmd.SetGlobalInt(PSXShaderIDs._PSXMaterialFilterOverride, filter.overrideState ? (filter.value ? 1 : -1) : 0);
+                if (!cameraSettings) cameraSettings = CameraVolume.@default;
+                var filter = cameraSettings.bilinearMipmaps;
+                // Match SampleTextureWithFilterMode. Zero preserves the material's filter mode.
+                int filterMode = 0;
+                if (filter.overrideState)
+                {
+                    // Positive values specify the sampler's maximum anisotropy (1 = bilinear).
+                    filterMode = filter.value ? Mathf.Max(1, (int)cameraSettings.anisotropicFiltering.value) : -1;
+                }
+                cmd.SetGlobalInt(PSXShaderIDs._PSXMaterialFilterOverride, filterMode);
+                cmd.SetGlobalFloat(PSXShaderIDs._PSXMaterialMipBias, cameraSettings.mipBias.value);
                 cmd.SetGlobalInt(PSXShaderIDs._IsPSXQualityEnabled, isPSXQualityEnabled ? 1 : 0);
             }
         }

@@ -78,6 +78,7 @@ float4 _ProjectionParams;
 // PSXQuality
 int _IsPSXQualityEnabled;
 int _PSXMaterialFilterOverride;
+float _PSXMaterialMipBias;
 int _DrawDistanceFalloffMode;
 float2 _DrawDistance;
 float4 _GeometryPushbackParameters;
@@ -239,6 +240,7 @@ SAMPLER(s_point_clamp_sampler);
 SAMPLER(s_point_repeat_sampler);
 SAMPLER(s_linear_clamp_sampler);
 SAMPLER(s_linear_repeat_sampler);
+SAMPLER(s_linear_repeat_aniso16_sampler);
 SAMPLER(s_trilinear_clamp_sampler);
 SAMPLER(s_trilinear_repeat_sampler);
 SAMPLER_CMP(s_linear_clamp_compare_sampler);

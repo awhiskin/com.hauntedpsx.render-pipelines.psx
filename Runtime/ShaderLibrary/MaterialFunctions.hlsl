@@ -692,10 +692,41 @@ void ComputeLODAndTexelSizeMaybeCallDDX(out float4 texelSizeLod, out float lod, 
 #endif
 }
 
+// The lengths of these two components are the sum and difference of the
+// footprint's major and minor axes. Widen only the minor axis, preserving
+// orientation and the major axis even when the UVs are mirrored.
+void LimitAnisotropy(inout float2 dx, inout float2 dy, float limit)
+{
+    float2 perpendicular = float2(dy.y, -dy.x);
+    float orientation = dot(dx, perpendicular) < 0.0f ? -1.0f : 1.0f;
+    float2 sum = dx + orientation * perpendicular;
+    float2 diff = dx - orientation * perpendicular;
+    float sumLength = length(sum);
+    float diffLength = length(diff);
+    float major = (sumLength + diffLength) * 0.5f;
+    float minor = max((sumLength - diffLength) * 0.5f, major / limit);
+    sum *= (major + minor) / max(sumLength, 1e-12f);
+    diff *= (major - minor) / max(diffLength, 1e-12f);
+    dx = (sum + diff) * 0.5f;
+    perpendicular = (sum - diff) * (0.5f * orientation);
+    dy = float2(-perpendicular.y, perpendicular.x);
+}
+
 float4 SampleTextureWithFilterMode(TEXTURE2D_PARAM(tex, samp), float2 uv, float4 texelSizeLod, float lod)
 {
+    if (_PSXMaterialFilterOverride > 1)
+    {
+        // Metal can give different inline anisotropy settings the same effective limit.
+        // Cap the footprint aspect ratio in texel space before hardware filtering.
+        float2 size = max(texelSizeLod.zw, 1.0f);
+        float2 dx = ddx(uv) * size;
+        float2 dy = ddy(uv) * size;
+        LimitAnisotropy(dx, dy, _PSXMaterialFilterOverride);
+        float2 scale = exp2(_PSXMaterialMipBias) / size;
+        return SAMPLE_TEXTURE2D_GRAD(tex, s_linear_repeat_aniso16_sampler, uv, dx * scale, dy * scale);
+    }
     if (_PSXMaterialFilterOverride > 0)
-        return SAMPLE_TEXTURE2D(tex, s_linear_repeat_sampler, uv);
+        return SAMPLE_TEXTURE2D_BIAS(tex, s_linear_repeat_sampler, uv, _PSXMaterialMipBias);
     if (_PSXMaterialFilterOverride < 0)
         return SAMPLE_TEXTURE2D_LOD(tex, s_point_repeat_sampler, uv, 0.0f);
 

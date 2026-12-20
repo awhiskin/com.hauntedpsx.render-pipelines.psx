@@ -17,6 +17,8 @@ namespace HauntedPSX.RenderPipelines.PSX.Editor
         SerializedDataParameter m_IsFrameLimitEnabled;
         SerializedDataParameter m_FrameLimit;
         SerializedDataParameter m_BilinearMipmaps;
+        SerializedDataParameter m_AnisotropicFiltering;
+        SerializedDataParameter m_MipBias;
         SerializedDataParameter m_AspectMode;
         SerializedDataParameter m_TargetRasterizationResolutionWidth;
         SerializedDataParameter m_TargetRasterizationResolutionHeight;
@@ -31,6 +33,8 @@ namespace HauntedPSX.RenderPipelines.PSX.Editor
             m_IsFrameLimitEnabled = Unpack(o.Find(x => x.isFrameLimitEnabled));
             m_FrameLimit = Unpack(o.Find(x => x.frameLimit));
             m_BilinearMipmaps = Unpack(o.Find(x => x.bilinearMipmaps));
+            m_AnisotropicFiltering = Unpack(o.Find(x => x.anisotropicFiltering));
+            m_MipBias = Unpack(o.Find(x => x.mipBias));
             m_AspectMode = Unpack(o.Find(x => x.aspectMode));
             m_TargetRasterizationResolutionWidth = Unpack(o.Find(x => x.targetRasterizationResolutionWidth));
             m_TargetRasterizationResolutionHeight = Unpack(o.Find(x => x.targetRasterizationResolutionHeight));
@@ -49,6 +53,8 @@ namespace HauntedPSX.RenderPipelines.PSX.Editor
 
 
             PropertyField(m_BilinearMipmaps, EditorGUIUtility.TrTextContent("Bilinear Mipmaps", "Leave the override disabled to use material settings. Enable it to force bilinear filtering with available mipmaps (on) or nearest neighbour at full detail (off)."));
+            PropertyField(m_AnisotropicFiltering, EditorGUIUtility.TrTextContent("Anisotropic Filtering", "When Bilinear Mipmaps is forced on, retain more texture detail on surfaces viewed at an angle."));
+            PropertyField(m_MipBias, EditorGUIUtility.TrTextContent("Mip Bias", "Applies when Bilinear Mipmaps is forced on. Negative values keep finer mip levels visible farther away but can cause shimmer. Positive values soften detail."));
             PropertyField(m_AspectMode, EditorGUIUtility.TrTextContent("Aspect Ratio Mode", "Controls how the aspect ratio of the camera is handled.\nFree Stretch: Naive upscale from rasterization resolution to screen resolution. Results in pixel drop-out and moire interferance patterns when screen resolution is not an even multiple of rasterization resolution. Not reccomended.\nFree Fit Pixel Perfect: Upscale rasterization resolution to screen resolution by the max round multiple of rasterization resolution that can be contained within the screen. Perfectly preserves all pixels and dither patterns. Maintains aspect ratio. Results in black border when screen resolution is not an even multiple of rasterization resolution.\nFree Crop Pixel Perfect: Upscale rasterization resolution to screen resolution by the max round multiple of rasterization resolution that can completely fill the screen. Perfectly preserves all pixels and dither patterns. Maintains aspect ratio. Results in zoomed in image / change of aspect ration when screen resolution is not an even multiple of rasterization resolution.\nFree Bleed Pixel Perfect: Same as Free Fit Pixel Perfect, but the camera field of view is automatically expanded to fill areas that would otherwise require black borders.\nLocked Fit Pixel Perfect: Same as Free Fit Pixel Perfect, but enforces the aspect ratio defined by the rasterization resolution X and Y parameters. Useful for forcing a retro 4:3 aspect ratio on any screen.\nLocked Stretch: enforces the aspect ratio defined by the rasterization resolution X and Y parameters while upscaling in a pixel-imperfect way. Pixel dropping and duplication artifacts can occur.\nNative: Rasterizes at native camera resolution and aspect ratio. No scaling is performed.\nAnamorphic: Use both raster dimensions and preserve the display aspect ratio when stretching to the screen."));
             if ((CameraVolume.CameraAspectMode)m_AspectMode.value.intValue != CameraVolume.CameraAspectMode.Native)
             {

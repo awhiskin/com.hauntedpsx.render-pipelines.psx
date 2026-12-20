@@ -196,6 +196,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
         public static readonly int _FogColorLUTRotationNormal = Shader.PropertyToID("_FogColorLUTRotationNormal");
         public static readonly int _LightingIsEnabled = Shader.PropertyToID("_LightingIsEnabled");
         public static readonly int _PSXMaterialFilterOverride = Shader.PropertyToID("_PSXMaterialFilterOverride");
+        public static readonly int _PSXMaterialMipBias = Shader.PropertyToID("_PSXMaterialMipBias");
         public static readonly int _IsPSXQualityEnabled = Shader.PropertyToID("_IsPSXQualityEnabled");
         public static readonly int _TonemapperIsEnabled = Shader.PropertyToID("_TonemapperIsEnabled");
         public static readonly int _TonemapperContrast = Shader.PropertyToID("_TonemapperContrast");

@@ -33,6 +33,8 @@ The checkbox beside each setting enables its override. Other active volumes can 
 | Force nearest-neighbour sampling | Enable the **Bilinear Mipmaps** override and set its value to **Off**. |
 | Smooth textures at a distance | Enable the override and set it to **On**. Enable **Generate Mip Maps** on the texture importer to supply the smaller mip levels. |
 
+With **Bilinear Mipmaps** forced on, **Anisotropic Filtering** defaults to **8×** and **Mip Bias** to **+0.5**. Anisotropy helps preserve detail on angled surfaces. Positive bias brings softer mip levels closer to the camera. Negative bias keeps fine detail visible farther away and can increase shimmer. Choose **Off** and **0** respectively for standard bilinear mipmapping.
+
 The filtering override affects PSXLit and terrain material sampling. It does not change texture import settings or smooth the final framebuffer.
 
 ## Project a decal
