@@ -21,6 +21,7 @@ Shader "Hidden/HauntedPS1/Sky"
     #include "Packages/com.hauntedpsx.render-pipelines.psx/Runtime/ShaderLibrary/ShaderFunctions.hlsl"
 
     float4 _SkyColor;
+    float4x4 _SkyWorldRay;
     float _SkyFramebufferDitherWeight;
     float4x4 _SkyPixelCoordToWorldSpaceViewDirectionMatrix;
 
@@ -172,6 +173,19 @@ Shader "Hidden/HauntedPS1/Sky"
     #else
         #error "Error: Encountered unsupported sky mode.";
     #endif
+
+        // Use an unrotated world ray so rotating sky textures cannot move the sun.
+        // Draw before opaque geometry and UI so only exposed sky contributes.
+        if (_FogSun.w > 0.0f || _FogSunTint.a > 0.0f)
+        {
+            float3 rayWS = -normalize(mul(float4(positionSS, 1.0f, 1.0f), _SkyWorldRay).xyz);
+        #if defined(_SKY_MODE_FOG_COLOR)
+            color.rgb = DirectionalFogColor(color.rgb, rayWS);
+        #endif
+            float offset = 1.0f - saturate(dot(rayWS, _FogSun.xyz));
+            float halo = 0.28f * exp2(-32.0f * offset) + 0.52f * exp2(-480.0f * offset);
+            color.rgb += (1.0f - saturate(color.rgb)) * _FogSunTint.rgb * (_FogSunTint.a * halo);
+        }
 
         if (!_IsPSXQualityEnabled)
         {

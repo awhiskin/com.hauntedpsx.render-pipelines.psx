@@ -146,6 +146,9 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
         public static readonly int _FogBlendMode = Shader.PropertyToID("_FogBlendMode");
         public static readonly int _FogFalloffMode = Shader.PropertyToID("_FogFalloffMode");
         public static readonly int _FogHeightFalloffMirrored = Shader.PropertyToID("_FogHeightFalloffMirrored");
+        public static readonly int _FogSun = Shader.PropertyToID("_FogSun");
+        public static readonly int _FogSunTint = Shader.PropertyToID("_FogSunTint");
+        public static readonly int _SkyWorldRay = Shader.PropertyToID("_SkyWorldRay");
         public static readonly int _FogColor = Shader.PropertyToID("_FogColor");
         public static readonly int _FogPrecisionAlphaAndInverse = Shader.PropertyToID("_FogPrecisionAlphaAndInverse");
         public static readonly int _FogPrecisionAlphaDitherTexture = Shader.PropertyToID("_FogPrecisionAlphaDitherTexture");

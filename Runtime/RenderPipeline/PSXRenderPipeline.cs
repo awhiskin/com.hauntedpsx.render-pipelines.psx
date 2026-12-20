@@ -322,7 +322,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                     PushGlobalRasterizationParameters(camera, cmd, rasterizationRT, rasterizationWidth, rasterizationHeight, hdrIsSupported);
                     PushQualityOverrideParameters(camera, cmd, isPSXQualityEnabled);
                     PushPrecisionParameters(camera, cmd, m_Asset);
-                    PushFogParameters(camera, cmd);
+                    PushFogParameters(camera, cmd, cullingResults);
                     PushLightingParameters(camera, cmd);
                     PushTonemapperParameters(camera, cmd);
                     PushDynamicLightingParameters(camera, cmd, ref cullingResults);
@@ -784,7 +784,26 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
             }
         }
 
-        static void PushFogParameters(Camera camera, CommandBuffer cmd)
+        static Vector3 FogSunDirection(CullingResults culling)
+        {
+            Light sun = RenderSettings.sun;
+            if (sun)
+                return sun.isActiveAndEnabled && sun.type == LightType.Directional && sun.intensity > 0f
+                    ? -sun.transform.forward : Vector3.zero;
+
+            Vector3 direction = Vector3.zero;
+            float brightest = 0f;
+            foreach (var light in culling.visibleLights)
+            {
+                if (light.lightType != LightType.Directional || light.finalColor.maxColorComponent <= brightest)
+                    continue;
+                brightest = light.finalColor.maxColorComponent;
+                direction = -light.localToWorldMatrix.GetColumn(2);
+            }
+            return direction.normalized;
+        }
+
+        static void PushFogParameters(Camera camera, CommandBuffer cmd, CullingResults culling)
         {
             using (new ProfilingScope(cmd, PSXProfilingSamplers.s_PushFogParameters))
             {
@@ -804,6 +823,14 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
 
                 // Respect the Scene View fog enable / disable toggle.
                 bool isFogEnabled = volumeSettings.isEnabled.value && CoreUtils.IsSceneViewFogEnabled(camera);
+                float weight = volumeSettings.directionalWeight.value;
+                float glare = volumeSettings.sunGlare.value;
+                Vector3 sun = isFogEnabled && (weight > 0f || glare > 0f) ? FogSunDirection(culling) : Vector3.zero;
+                Color tint = volumeSettings.sunColor.value;
+                // Reset both strengths on cameras without a sun.
+                cmd.SetGlobalVector(PSXShaderIDs._FogSun, new Vector4(sun.x, sun.y, sun.z, sun == Vector3.zero ? 0f : weight));
+                cmd.SetGlobalVector(PSXShaderIDs._FogSunTint, new Vector4(tint.r, tint.g, tint.b, sun == Vector3.zero ? 0f : glare));
+
                 if (!isFogEnabled)
                 {
                     // To visually disable fog, we simply throw fog start and end to infinity.
@@ -1261,20 +1288,18 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                     cmd.SetGlobalTexture(PSXShaderIDs._SkyboxTextureCube, skyboxTexture);
                 }
 
+                Vector4 rasterizationResolution = new Vector4(rasterizationWidth, rasterizationHeight, 1.0f / (float)rasterizationWidth, 1.0f / (float)rasterizationHeight);
+                Matrix4x4 skyPixelCoordToWorldSpaceViewDirectionMatrix = ComputePixelCoordToWorldSpaceViewDirectionMatrix(camera, camera.worldToCameraMatrix, rasterizationResolution, camera.aspect);
+
+                cmd.SetGlobalMatrix(PSXShaderIDs._SkyWorldRay, skyPixelCoordToWorldSpaceViewDirectionMatrix);
+
                 if (skyMode == SkyVolume.SkyMode.Skybox || skyMode == SkyVolume.SkyMode.TiledLayers)
                 {
-                    Vector4 rasterizationResolution = new Vector4(rasterizationWidth, rasterizationHeight, 1.0f / (float)rasterizationWidth, 1.0f / (float)rasterizationHeight);
-                    Matrix4x4 skyPixelCoordToWorldSpaceViewDirectionMatrix = ComputePixelCoordToWorldSpaceViewDirectionMatrix(camera, camera.worldToCameraMatrix, rasterizationResolution, camera.aspect);
-
                     Vector3 skyRotationEulerDegrees = volumeSettings.skyRotation.value;
                     Quaternion skyRotationQuaternion = Quaternion.Euler(skyRotationEulerDegrees.x, skyRotationEulerDegrees.y, skyRotationEulerDegrees.z);
                     Matrix4x4 skyRotationMatrix = Matrix4x4.Rotate(skyRotationQuaternion);
 
                     cmd.SetGlobalMatrix(PSXShaderIDs._SkyPixelCoordToWorldSpaceViewDirectionMatrix, skyPixelCoordToWorldSpaceViewDirectionMatrix * skyRotationMatrix);
-                }
-                else
-                {
-                    cmd.SetGlobalMatrix(PSXShaderIDs._SkyPixelCoordToWorldSpaceViewDirectionMatrix, Matrix4x4.identity);
                 }
 
                 if (skyMode == SkyVolume.SkyMode.TiledLayers)

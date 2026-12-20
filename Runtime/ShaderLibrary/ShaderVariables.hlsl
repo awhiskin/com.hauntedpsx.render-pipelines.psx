@@ -83,6 +83,8 @@ int _FogFalloffMode;
 int _FogHeightFalloffMirrored;
 int _FogHeightFalloffMirroredLayer1;
 float4 _FogColor;
+float4 _FogSun; // direction to sun, primary fog tint weight
+float4 _FogSunTint; // sRGB, sky glare strength
 float4 _FogDistanceScaleBias;
 float _FogFalloffCurvePower;
 float2 _FogPrecisionAlphaAndInverse;

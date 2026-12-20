@@ -400,7 +400,7 @@ float4 EvaluateFogPerVertex(float3 objectPositionWS, float3 objectPositionVS, fl
 
         // TODO: We could perform this discretization and transform to linear space on the CPU side and pass in.
         // For now just do it here to make this code easier to refactor as we figure out the architecture.
-        float3 fogColor = floor(_FogColor.rgb * lerp(float3(1.0f, 1.0f, 1.0f), fogFalloffColorLayer0.rgb, _FogColorLUTWeight.x) * precisionColor + 0.5f) * precisionColorInverse;
+        float3 fogColor = floor(DirectionalFogColor(_FogColor.rgb, evaluationPositionWS - _WorldSpaceCameraPos) * lerp(float3(1.0f, 1.0f, 1.0f), fogFalloffColorLayer0.rgb, _FogColorLUTWeight.x) * precisionColor + 0.5f) * precisionColorInverse;
         fogColor = SRGBToLinear(fogColor);
         // ApplyFogToColor blends straight RGB by fog.a. Match the per-pixel path.
 
@@ -500,7 +500,7 @@ float4 EvaluateFogPerPixel(float3 positionWS, float3 positionVS, float2 position
 
     // TODO: We could perform this discretization and transform to linear space on the CPU side and pass in.
     // For now just do it here to make this code easier to refactor as we figure out the architecture.
-    fogColor = floor(_FogColor.rgb * lerp(float3(1.0f, 1.0f, 1.0f), fogFalloffColorLayer0.rgb, _FogColorLUTWeight.x) * precisionColor + 0.5f) * precisionColorInverse;
+    fogColor = floor(DirectionalFogColor(_FogColor.rgb, positionWS - _WorldSpaceCameraPos) * lerp(float3(1.0f, 1.0f, 1.0f), fogFalloffColorLayer0.rgb, _FogColorLUTWeight.x) * precisionColor + 0.5f) * precisionColorInverse;
     fogColor = SRGBToLinear(fogColor);
 
     if (_FogIsAdditionalLayerEnabled)

@@ -17,6 +17,9 @@ namespace HauntedPSX.RenderPipelines.PSX.Editor
         SerializedDataParameter m_IsEnabled;
         SerializedDataParameter m_BlendMode;
         SerializedDataParameter m_FogFalloffMode;
+        SerializedDataParameter m_SunColor;
+        SerializedDataParameter m_DirectionalWeight;
+        SerializedDataParameter m_SunGlare;
         SerializedDataParameter m_Color;
         SerializedDataParameter m_PrecisionAlpha;
         SerializedDataParameter m_PrecisionAlphaDitherTexture;
@@ -51,6 +54,9 @@ namespace HauntedPSX.RenderPipelines.PSX.Editor
             m_IsEnabled = Unpack(o.Find(x => x.isEnabled));
             m_BlendMode = Unpack(o.Find(x => x.blendMode));
             m_FogFalloffMode = Unpack(o.Find(x => x.fogFalloffMode));
+            m_SunColor = Unpack(o.Find(x => x.sunColor));
+            m_DirectionalWeight = Unpack(o.Find(x => x.directionalWeight));
+            m_SunGlare = Unpack(o.Find(x => x.sunGlare));
             m_Color = Unpack(o.Find(x => x.color));
             m_PrecisionAlpha = Unpack(o.Find(x => x.precisionAlpha));
             m_PrecisionAlphaDitherTexture = Unpack(o.Find(x => x.precisionAlphaDitherTexture));
@@ -86,6 +92,9 @@ namespace HauntedPSX.RenderPipelines.PSX.Editor
             PropertyField(m_BlendMode, EditorGUIUtility.TrTextContent("Blend Mode", "Selects the function used to blend Fog with the underlying geometry color."));
             PropertyField(m_FogFalloffMode, EditorGUIUtility.TrTextContent("Fog Falloff Mode", "Controls the shape of the fog falloff."));
             PropertyField(m_Color, EditorGUIUtility.TrTextContent("Color", "Controls color (and opacity) of global distance fog."));
+            PropertyField(m_SunColor, EditorGUIUtility.TrTextContent("Sun Tint", "Target fog colour toward the scene sun, or the brightest visible directional light if unassigned. Also colours sky glare."));
+            PropertyField(m_DirectionalWeight, EditorGUIUtility.TrTextContent("Directional Fog", "Tint the primary fog toward the sun. Leaves opacity and the additional layer unchanged."));
+            PropertyField(m_SunGlare, EditorGUIUtility.TrTextContent("Sky Glare", "Soft highlight on visible sky only. Zero disables glare."));
             PropertyField(m_PrecisionAlpha, EditorGUIUtility.TrTextContent("Precision Alpha", "Controls the fog alpha precision. Lower values creates more alpha (opacity) banding along fog fade."));
             PropertyField(m_PrecisionAlphaDitherTexture, EditorGUIUtility.TrTextContent("Alpha Dither Texture", "Specifies the texture to use for dithering fog alpha (opacity) between precision alpha banding steps. This is only applied on materials with ShadingEvaluationMode.PerPixel set. PerVertex evaluation does not receive dither."));
             if (m_PrecisionAlphaDitherTexture.value.objectReferenceValue == null)
