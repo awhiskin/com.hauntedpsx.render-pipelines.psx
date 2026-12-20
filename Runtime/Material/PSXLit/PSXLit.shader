@@ -19,6 +19,12 @@
         _FogWeight("_FogWeight", Float) = 1.0
         _DrawDistanceOverrideMode("_DrawDistanceOverrideMode", Int) = 0
         _DrawDistanceOverride("_DrawDistanceOverride", Vector) = (100, 10000, 0, 0)
+        [NoScaleOffset] _GlossMask("Gloss Mask (R Specular, G Reflection)", 2D) = "white" {}
+        [Toggle(_SPECULAR_ON)] _Specular("Specular Highlights", Float) = 0
+        _SpecularColor("Highlight Tint", Color) = (1,1,1,1)
+        _SpecularStrength("Highlight Strength", Range(0, 4)) = 0.35
+        _SpecularPower("Highlight Power", Range(1, 128)) = 32
+        _ReflectionStrength("Reflection Strength", Range(0, 1)) = 1
         _ReflectionCubemap("_ReflectionCubemap", Cube) = "black" {}
         _ReflectionTexture("_ReflectionTexture", 2D) = "white" {}
         _ReflectionColor("_ReflectionColor", Color) = (1,1,1,1)
@@ -90,6 +96,7 @@
             #pragma shader_feature _EMISSION
             #pragma shader_feature _ALPHATEST_ON
             #pragma shader_feature _ _ALPHAPREMULTIPLY_ON _ALPHAMODULATE_ON
+            #pragma shader_feature_local_fragment _SPECULAR_ON
             #pragma shader_feature _REFLECTION_ON
             #pragma shader_feature _FOG_ON
             #pragma shader_feature _DOUBLE_SIDED_ON

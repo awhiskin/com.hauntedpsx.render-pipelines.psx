@@ -37,6 +37,14 @@ With **Bilinear Mipmaps** forced on, **Anisotropic Filtering** defaults to **8×
 
 The filtering override affects PSXLit and terrain material sampling. It does not change texture import settings or smooth the final framebuffer.
 
+## PSXLit highlights and reflections
+
+Enable **Specular Highlights** on a material with dynamic lighting for a tinted Phong highlight. Higher **Highlight Power** narrows the highlight. Start with low **Highlight Strength** on bright lights. This adds a per-pixel light loop even on vertex-shaded objects. Custom scene lightmaps skip that loop.
+
+Enable **Reflection** and assign a cubemap. The existing **Reflection Map** tints the cubemap. **Reflection Strength** fades the blend, including Multiply, back to the original surface at zero.
+
+Both effects use **Gloss Mask (R/G)** with the base texture UVs. Import it with sRGB disabled. Paint red for highlights, green for reflections, yellow for both and black for matte areas. An empty mask gives both effects full coverage. Each effect has its own switch and both start off.
+
 ## Static lighting in Unity 6
 
 Add **Rendering → HPSXRP → Vertex Light Baker** to one parent of static meshes in a saved scene. Use **PSX/PSXLit** for those meshes, **PSX/PSXTerrain** for terrain, and a scene-specific global volume profile with lighting enabled. Assign a sky in the Sky volume or choose Unity Ambient. Set the lights to Baked or Mixed.
