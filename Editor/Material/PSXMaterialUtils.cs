@@ -21,8 +21,6 @@ namespace HauntedPSX.RenderPipelines.PSX.Editor
             TextureImportSettings = 0,
             Point,
             PointMipmaps,
-            N64,
-            N64Mipmaps
         }
 
         public enum LightingMode
@@ -251,8 +249,6 @@ namespace HauntedPSX.RenderPipelines.PSX.Editor
             public static readonly string _TEXTURE_FILTER_MODE_TEXTURE_IMPORT_SETTINGS = "_TEXTURE_FILTER_MODE_TEXTURE_IMPORT_SETTINGS";
             public static readonly string _TEXTURE_FILTER_MODE_POINT = "_TEXTURE_FILTER_MODE_POINT";
             public static readonly string _TEXTURE_FILTER_MODE_POINT_MIPMAPS = "_TEXTURE_FILTER_MODE_POINT_MIPMAPS";
-            public static readonly string _TEXTURE_FILTER_MODE_N64 = "_TEXTURE_FILTER_MODE_N64";
-            public static readonly string _TEXTURE_FILTER_MODE_N64_MIPMAPS = "_TEXTURE_FILTER_MODE_N64_MIPMAPS";
             public static readonly string _VERTEX_COLOR_MODE_COLOR = "_VERTEX_COLOR_MODE_COLOR";
             public static readonly string _VERTEX_COLOR_MODE_LIGHTING = "_VERTEX_COLOR_MODE_LIGHTING";
             public static readonly string _VERTEX_COLOR_MODE_COLOR_BACKGROUND = "_VERTEX_COLOR_MODE_COLOR_BACKGROUND";
@@ -291,7 +287,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Editor
                 "These settings affect behind-the-scenes rendering and underlying calculations.");
 
             public static readonly GUIContent TextureFilterMode = new GUIContent("Texture Filter Mode",
-                "Controls how MainTex and EmissionTex are filtered.\nTextureFilterMode.TextureImportSettings is the standard unity behavior. Textures will be filtered using the texture's import settings.\nTextureFilterMode.Point will force PSX era nearest neighbor point sampling, regardless of texture import settings.\nTextureFilterMode.PointMipmaps is the same as TextureFilterMode.Point but supports supports point sampled lods via the texture's mipmap chain.\nTextureFilterMode.N64 will force N64 era 3-point barycentric texture filtering.\nTextureFilterMode.N64MipMaps is the same as TextureFilterMode.N64 but supports N64 sampled lods via the texture's mipmap chain.");
+                "Use the texture import settings, force nearest-neighbour sampling or use nearest-neighbour sampling with mipmaps.");
 
             public static readonly GUIContent VertexColorMode = new GUIContent("Vertex Color Mode",
                 "Controls how vertex colors are interpreted by the shader. VertexColorMode.Color multiplies the vertex color data with the MainTex value. This is useful for adding variation to the MainTex color per vertex, such as in a particle sim. VertexColorMode.Lighting interprets the vertexColor data as per-vertex lighting. The result will be added to other lighting that may be present. VertexColorMode.ColorBackground blends between the vertex color data and the MainTex color based on the MainTex alpha. VertexColorMode.AlphaOnly multiplies only the alpha channel of the vertex color against the alpha of MainTex. VertexColorMode.Emission multiplies the vertex color with the Emission value. VertexColorMode.EmissionAndAlphaOnly multiplies the vertex color with the Emission value and multiplies the vertex color alpha channel with the MainTex alpha.\nVertexColorMode.SplitColorAndLighting is a hybrid of VertexColorMode.Color and VertexColorMode.Lighting. Vertex colors >= 0.5 are rescaled and treated as VertexColorMode.Lighting. Vertex colors < 0.5 are rescaled and treated as VertexColorMode.Color.");
@@ -406,7 +402,6 @@ namespace HauntedPSX.RenderPipelines.PSX.Editor
             public static readonly GUIContent BRDFMode = new GUIContent("BRDF Mode",
                 "Specifies how the material responds to lighting. BRDF stands for Bidirectional Reflectance Distribution Function.\nLambert: Standard, cheap diffuse-only response.\nWrapped Lighting: Same as Lambert, but lighting wraps to zero at 180 degrees (backface normal) instead of 90 degrees. Useful for approximating subsurface scattering, or for creating smoother lighting without needing to rely on baked data.\nWrapped Lighting is energy conserving so the reflection facing the light source will be dimmer when compared to lambert (the energy is redistributed over the sphere).");
 
-            public const string textureFilterModeErrorBilinearDisabled = "Error: Texture Filter Mode {0} requires Bilinear filtering to be enabled on {1}.\nPlease select your texture and set Filter Mode to Bilinear in the Texture Import Settings in the inspector.";
             public const string textureFilterModeErrorMipmapsDisabled = "Error: Texture Filter Mode {0} requires Mipmaps to be generated on {1}.\nPlease select your texture and set Generate Mip Maps to true in the Texture Import Settings in the inspector.";
 
             public static readonly string[] textureFilterModeNames =
@@ -414,8 +409,6 @@ namespace HauntedPSX.RenderPipelines.PSX.Editor
                 "Texture Import Settings",
                 "Point",
                 "Point Mip Maps",
-                "N64",
-                "N64 Mip Maps"
             };
         }
 
@@ -536,11 +529,31 @@ namespace HauntedPSX.RenderPipelines.PSX.Editor
             }   
         }
 
+        internal static void MigrateTextureFilter(Material material)
+        {
+            if (!material.HasProperty(PropertyIDs._TextureFilterMode)) return;
+            // Preserve unrelated keywords when Unity validates an old material.
+            const string legacy = "_TEXTURE_FILTER_MODE_N64";
+            const string legacyMips = "_TEXTURE_FILTER_MODE_N64_MIPMAPS";
+            if (material.GetFloat(PropertyIDs._TextureFilterMode) <= (float)TextureFilterMode.PointMipmaps
+                && !material.IsKeywordEnabled(legacy) && !material.IsKeywordEnabled(legacyMips)) return;
+
+            material.DisableKeyword(legacy);
+            material.DisableKeyword(legacyMips);
+            SetupMaterialTextureFilterMode(material);
+        }
+
         public static void SetupMaterialTextureFilterMode(Material material)
         {
             if (material == null) { throw new ArgumentNullException("material"); }
 
             TextureFilterMode textureFilterMode = (TextureFilterMode)material.GetFloat(PropertyIDs._TextureFilterMode);
+
+            if ((uint)textureFilterMode > (uint)TextureFilterMode.PointMipmaps)
+            {
+                textureFilterMode = TextureFilterMode.TextureImportSettings;
+                material.SetFloat(PropertyIDs._TextureFilterMode, (float)textureFilterMode);
+            }
 
             switch (textureFilterMode)
             {
@@ -548,40 +561,18 @@ namespace HauntedPSX.RenderPipelines.PSX.Editor
                     material.EnableKeyword(Keywords._TEXTURE_FILTER_MODE_TEXTURE_IMPORT_SETTINGS);
                     material.DisableKeyword(Keywords._TEXTURE_FILTER_MODE_POINT);
                     material.DisableKeyword(Keywords._TEXTURE_FILTER_MODE_POINT_MIPMAPS);
-                    material.DisableKeyword(Keywords._TEXTURE_FILTER_MODE_N64);
-                    material.DisableKeyword(Keywords._TEXTURE_FILTER_MODE_N64_MIPMAPS);
                     break;
 
                 case TextureFilterMode.Point:
                     material.DisableKeyword(Keywords._TEXTURE_FILTER_MODE_TEXTURE_IMPORT_SETTINGS);
                     material.EnableKeyword(Keywords._TEXTURE_FILTER_MODE_POINT);
                     material.DisableKeyword(Keywords._TEXTURE_FILTER_MODE_POINT_MIPMAPS);
-                    material.DisableKeyword(Keywords._TEXTURE_FILTER_MODE_N64);
-                    material.DisableKeyword(Keywords._TEXTURE_FILTER_MODE_N64_MIPMAPS);
                     break;
 
                 case TextureFilterMode.PointMipmaps:
                     material.DisableKeyword(Keywords._TEXTURE_FILTER_MODE_TEXTURE_IMPORT_SETTINGS);
                     material.DisableKeyword(Keywords._TEXTURE_FILTER_MODE_POINT);
                     material.EnableKeyword(Keywords._TEXTURE_FILTER_MODE_POINT_MIPMAPS);
-                    material.DisableKeyword(Keywords._TEXTURE_FILTER_MODE_N64);
-                    material.DisableKeyword(Keywords._TEXTURE_FILTER_MODE_N64_MIPMAPS);
-                    break;
-
-                case TextureFilterMode.N64:
-                    material.DisableKeyword(Keywords._TEXTURE_FILTER_MODE_TEXTURE_IMPORT_SETTINGS);
-                    material.DisableKeyword(Keywords._TEXTURE_FILTER_MODE_POINT);
-                    material.DisableKeyword(Keywords._TEXTURE_FILTER_MODE_POINT_MIPMAPS);
-                    material.EnableKeyword(Keywords._TEXTURE_FILTER_MODE_N64);
-                    material.DisableKeyword(Keywords._TEXTURE_FILTER_MODE_N64_MIPMAPS);
-                    break;
-
-                case TextureFilterMode.N64Mipmaps:
-                    material.DisableKeyword(Keywords._TEXTURE_FILTER_MODE_TEXTURE_IMPORT_SETTINGS);
-                    material.DisableKeyword(Keywords._TEXTURE_FILTER_MODE_POINT);
-                    material.DisableKeyword(Keywords._TEXTURE_FILTER_MODE_POINT_MIPMAPS);
-                    material.DisableKeyword(Keywords._TEXTURE_FILTER_MODE_N64);
-                    material.EnableKeyword(Keywords._TEXTURE_FILTER_MODE_N64_MIPMAPS);
                     break;
 
                 default:
@@ -986,15 +977,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Editor
             if (texture == null) { return; }
 
             TextureFilterMode textureFilterMode = (TextureFilterMode)material.GetFloat(PropertyIDs._TextureFilterMode);
-            bool requiresBilinear = (textureFilterMode == TextureFilterMode.N64) || (textureFilterMode == TextureFilterMode.N64Mipmaps);
-            bool requiresMipmaps = (textureFilterMode == TextureFilterMode.PointMipmaps) || (textureFilterMode == TextureFilterMode.N64Mipmaps);
-
-            if (requiresBilinear && texture != null && texture.filterMode == FilterMode.Point)
-            {
-                EditorGUILayout.HelpBox(String.Format(Styles.textureFilterModeErrorBilinearDisabled, Styles.textureFilterModeNames[(int)textureFilterMode], propertyName), MessageType.Error);
-            }
-
-            if (requiresMipmaps && texture != null && texture.mipmapCount == 1 && (Mathf.Min(texture.width, texture.height) > 1))
+            if (textureFilterMode == TextureFilterMode.PointMipmaps && texture.mipmapCount == 1 && (Mathf.Min(texture.width, texture.height) > 1))
             {
                 EditorGUILayout.HelpBox(String.Format(Styles.textureFilterModeErrorMipmapsDisabled, Styles.textureFilterModeNames[(int)textureFilterMode], propertyName), MessageType.Error);
             }

@@ -44,8 +44,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
             cmd.SetGlobalVector(GradeLutSize, valid
                 ? new Vector4(1f / lut.width, 1f / lut.height, lut.height - 1, grade.lutStrength.value)
                 : Vector4.zero);
-            cmd.SetRenderTarget(color.rt, depth.rt);
-            SetViewport(cmd, color);
+            BindRasterTarget(cmd, color, depth);
             cmd.DrawMesh(fullscreenMesh, Matrix4x4.identity, gradingMaterial, 0, 0);
             cmd.ReleaseTemporaryRT(GradeSource);
             cmd.EndSample("PSX Colour Grading");

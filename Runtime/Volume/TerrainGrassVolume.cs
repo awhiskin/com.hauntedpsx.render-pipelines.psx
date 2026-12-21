@@ -14,9 +14,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
         {
             TextureImportSettings = 0,
             Point,
-            PointMipmaps,
-            N64,
-            N64Mipmaps
+            PointMipmaps
         };
 
         [Serializable]
@@ -24,6 +22,14 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
         {
             public TextureFilterModeParameter(TextureFilterMode value, bool overrideState = false)
                 : base(value, overrideState) { }
+        }
+
+        protected override void OnEnable()
+        {
+            base.OnEnable();
+            // Legacy serialized values 3 and 4 used three-point filtering.
+            if ((uint)textureFilterMode.value > (uint)TextureFilterMode.PointMipmaps)
+                textureFilterMode.value = TextureFilterMode.TextureImportSettings;
         }
 
         public TextureFilterModeParameter textureFilterMode = new TextureFilterModeParameter(TextureFilterMode.TextureImportSettings);

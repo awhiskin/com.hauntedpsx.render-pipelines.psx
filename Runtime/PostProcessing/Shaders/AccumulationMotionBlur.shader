@@ -20,6 +20,7 @@ Shader "Hidden/HauntedPS1/AccumulationMotionBlur"
     #include "Packages/com.hauntedpsx.render-pipelines.psx/Runtime/ShaderLibrary/ShaderVariables.hlsl"
     #include "Packages/com.hauntedpsx.render-pipelines.psx/Runtime/ShaderLibrary/ShaderFunctions.hlsl"
 
+    int _PSXOverlayCamera;
     float _RasterizationHistoryWeight;
     float _RasterizationHistoryCompositeDither;
     float4 _AccumulationMotionBlurParameters;
@@ -107,12 +108,16 @@ Shader "Hidden/HauntedPS1/AccumulationMotionBlur"
         float vignetteWeight = ComputeVignetteWeight(data, input.uv);
         float2 historyUV = ComputeHistoryUV(data, input.uv, framebufferDither, vignetteWeight);
         float4 history = SAMPLE_TEXTURE2D_LOD(_RasterizationHistoryRT, s_linear_clamp_sampler, historyUV, 0);
-        history.a *= _RasterizationHistoryWeight * vignetteWeight;
+        float weight = _RasterizationHistoryWeight * vignetteWeight;
+        history.a *= weight;
 
         float precisionHistory = 255.0f;
         float precisionHistoryInverse = 1.0f / precisionHistory;
         history.a = saturate(floor(history.a * precisionHistory + historyAlphaDither) * precisionHistoryInverse);
 
+        // Zero-coverage light (e.g. an additive muzzle flash) belongs to the
+        // current weapon frame only. Covered history is already premultiplied.
+        if (_PSXOverlayCamera) history.rgb *= history.a > 0.0 ? weight : 0.0;
         return history;
     }
 
@@ -138,6 +143,17 @@ Shader "Hidden/HauntedPS1/AccumulationMotionBlur"
             #pragma vertex Vertex
             #pragma fragment Fragment
 
+            ENDHLSL
+        }
+
+        Pass
+        {
+            Name "Overlay History"
+            Cull Off ZWrite Off ZTest Always
+            Blend One OneMinusSrcAlpha
+            HLSLPROGRAM
+            #pragma vertex Vertex
+            #pragma fragment Fragment
             ENDHLSL
         }
     }

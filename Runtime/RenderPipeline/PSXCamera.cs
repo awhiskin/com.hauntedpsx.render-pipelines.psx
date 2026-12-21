@@ -61,19 +61,35 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
 
         internal AccumulationMotionBlurVolume accumulation { get; private set; }
         private Vector2Int historySize;
+        private bool historyIncludesUI;
+        private bool historyIsOverlay;
+        internal static bool IsOverlay(Camera camera) =>
+            camera.cameraType == CameraType.Game && camera.clearFlags == CameraClearFlags.Depth;
 
         internal void ResolveAccumulation(int width, int height)
         {
             var settings = camera.TryGetComponent<PSXCameraAccumulation>(out var source) && source.isActiveAndEnabled
                 ? source.EvaluateAccumulation()
                 : VolumeManager.instance.stack.GetComponent<AccumulationMotionBlurVolume>();
+            ResolveAccumulation(settings, width, height);
+        }
+
+        internal void ResolveAccumulation(AccumulationMotionBlurVolume settings, int width, int height)
+        {
             if (settings && settings.weight.value <= 1e-5f) settings = null;
 
             var size = new Vector2Int(width, height);
-            if (!settings || settings != accumulation || historySize != size)
+            // The volume stack mutates its existing component when crossing a volume boundary.
+            bool includesUI = settings && settings.applyToUIOverlay.value;
+            // A world frame has opaque sky. Reusing it as a weapon layer obscures the base camera.
+            bool overlay = IsOverlay(camera);
+            if (!settings || settings != accumulation || historySize != size ||
+                historyIncludesUI != includesUI || historyIsOverlay != overlay)
                 cameraAccumulationMotionBlurFrameCount = 0;
             accumulation = settings;
             historySize = size;
+            historyIncludesUI = includesUI;
+            historyIsOverlay = overlay;
         }
 
         /// <summary>
@@ -109,7 +125,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
             return historyRTSystem.GetFrameRT(id, 0);
         }
 
-        void Dispose()
+        internal void Dispose()
         {
             Reset();
 
@@ -155,7 +171,6 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
             public int rasterizationHeight;
             public bool rasterizationHistoryRequested;
             public bool rasterizationPreUICopyRequested;
-            public bool rasterizationRandomWriteRequested;
             public bool rasterizationDepthBufferRequested;
         }
 
@@ -187,20 +202,11 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
             uint rasterizationRTCountCurrent = cameraAccumulationMotionBlurBufferCount;
 
             bool rasterizationRTNeedsAllocation = rasterizationRTCountRequested != rasterizationRTCountCurrent;
-            if (!rasterizationRTNeedsAllocation)
-            {
-                RTHandle rasterizationRTCurrent = GetCurrentFrameRT((int)PSXCameraFrameHistoryType.Rasterization);
-                if (rasterizationRTCurrent.rt.descriptor.enableRandomWrite != context.rasterizationRandomWriteRequested)
-                {
-                    rasterizationRTNeedsAllocation = true;
-                }
-            }
-
             if (rasterizationRTNeedsAllocation)
             {
                 historyRTSystem.ReleaseBuffer((int)PSXCameraFrameHistoryType.Rasterization);
 
-                var rasterizationRTAllocatorData = new RasterizationRTAllocator(scaleFactor: 1.0f, enableRandomWrite: context.rasterizationRandomWriteRequested);
+                var rasterizationRTAllocatorData = new RasterizationRTAllocator(scaleFactor: 1.0f);
                 AllocHistoryFrameRT((int)PSXCameraFrameHistoryType.Rasterization, rasterizationRTAllocatorData.Allocator, (int)rasterizationRTCountRequested);
 
                 // Reset so that our camera frame count is zeroed on resizes (when the history is no longer valid).
@@ -273,12 +279,10 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
         struct RasterizationRTAllocator
         {
             float scaleFactor;
-            bool enableRandomWrite;
 
-            public RasterizationRTAllocator(float scaleFactor, bool enableRandomWrite)
+            public RasterizationRTAllocator(float scaleFactor)
             {
                 this.scaleFactor = scaleFactor;
-                this.enableRandomWrite = enableRandomWrite;
             }
 
             public RTHandle Allocator(string id, int frameIndex, RTHandleSystem rtHandleSystem)
@@ -290,7 +294,6 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                     colorFormat: GraphicsFormat.R8G8B8A8_UNorm,
                     dimension: TextureDimension.Tex2D, //TextureXR.dimension,
                     useDynamicScale: false, // useDynamicScale: true,
-                    enableRandomWrite: enableRandomWrite,
                     name: string.Format("{0}_Rasterization RT History_{1}", id, frameIndex)
                 );
             }

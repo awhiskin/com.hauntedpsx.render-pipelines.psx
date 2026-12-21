@@ -81,7 +81,7 @@ Shader "Hidden/HauntedPS1/Sky"
     // TODO: Create an include that can be added to materials, and fullscreen passes like this, without needing to pull in all material specific functions.
     void ComputeLODAndTexelSizeMaybeCallDDX(out float4 texelSizeLod, out float lod, float2 uv, float4 texelSize)
     {
-    #if defined(_TEXTURE_FILTER_MODE_N64_MIPMAPS) || defined(_TEXTURE_FILTER_MODE_POINT_MIPMAPS)
+    #if defined(_TEXTURE_FILTER_MODE_POINT_MIPMAPS)
         ComputeLODAndTexelSizeFromEvaluateDDXDDY(texelSizeLod, lod, uv, texelSize);
     #else // defined(_TEXTURE_FILTER_MODE_TEXTURE_IMPORT_SETTINGS)
         // No modifications.
@@ -94,8 +94,6 @@ Shader "Hidden/HauntedPS1/Sky"
     {
     #if defined(_TEXTURE_FILTER_MODE_POINT) || defined(_TEXTURE_FILTER_MODE_POINT_MIPMAPS) 
         return SampleTextureWithFilterModePoint(TEXTURE2D_ARGS(tex, samp), uv, texelSizeLod, lod);
-    #elif defined(_TEXTURE_FILTER_MODE_N64) || defined(_TEXTURE_FILTER_MODE_N64_MIPMAPS)
-        return SampleTextureWithFilterModeN64(TEXTURE2D_ARGS(tex, samp), uv, texelSizeLod, lod);
     #else // defined(_TEXTURE_FILTER_MODE_TEXTURE_IMPORT_SETTINGS)
         return SAMPLE_TEXTURE2D(tex, samp, uv);
     #endif
@@ -236,7 +234,7 @@ Shader "Hidden/HauntedPS1/Sky"
             #pragma target 3.0
 
             #pragma multi_compile _SKY_MODE_FOG_COLOR _SKY_MODE_BACKGROUND_COLOR _SKY_MODE_SKYBOX _SKY_MODE_TILED_LAYERS
-            #pragma shader_feature _TEXTURE_FILTER_MODE_TEXTURE_IMPORT_SETTINGS _TEXTURE_FILTER_MODE_POINT _TEXTURE_FILTER_MODE_POINT_MIPMAPS _TEXTURE_FILTER_MODE_N64 _TEXTURE_FILTER_MODE_N64_MIPMAPS
+            #pragma shader_feature _TEXTURE_FILTER_MODE_TEXTURE_IMPORT_SETTINGS _TEXTURE_FILTER_MODE_POINT _TEXTURE_FILTER_MODE_POINT_MIPMAPS
 
             #pragma vertex Vertex
             #pragma fragment Fragment

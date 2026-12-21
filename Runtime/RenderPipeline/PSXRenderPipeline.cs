@@ -23,7 +23,8 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
         Material copyColorRespectFlipYMaterial;
         Material bloomMaterial;
         Material finalBlitMaterial;
-        int[] compressionCSKernels;
+        Material overlayBlitMaterial;
+        static readonly int OverlayCamera = Shader.PropertyToID("_PSXOverlayCamera");
 
         // Use to detect frame changes (for accurate frame count in editor, consider using psxCamera.GetCameraFrameCount)
         int frameCount;
@@ -45,17 +46,46 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
             ConfigureSRPBatcherFromAsset(m_Asset);
         }
 
-        static void InitializeVolumeManager()
+        VolumeProfile m_VolumeDefaults;
+
+        // Core discovers components by reflection in the Editor. Players build their
+        // type list from the default profile, even for overrides added at runtime.
+        internal static VolumeProfile CreateVolumeDefaults()
+        {
+            var profile = ScriptableObject.CreateInstance<VolumeProfile>();
+            profile.hideFlags = HideFlags.HideAndDontSave;
+            profile.Add<AccumulationMotionBlurVolume>();
+            profile.Add<CameraVolume>();
+            profile.Add<FogVolume>();
+            profile.Add<LightingVolume>();
+            profile.Add<PS2OutputVolume>();
+            profile.Add<PSXBloomVolume>();
+            profile.Add<PSXColorGradingVolume>();
+            profile.Add<PrecisionVolume>();
+            profile.Add<QualityOverrideVolume>();
+            profile.Add<SkyVolume>();
+            profile.Add<TerrainGrassVolume>();
+            profile.Add<TonemapperVolume>();
+            return profile;
+        }
+
+        void InitializeVolumeManager()
         {
 #if UNITY_2023_2_OR_NEWER
-            if (!VolumeManager.instance.isInitialized) { VolumeManager.instance.Initialize(); }
+            if (VolumeManager.instance.isInitialized) return;
+            m_VolumeDefaults = CreateVolumeDefaults();
+            VolumeManager.instance.Initialize(m_VolumeDefaults);
 #endif
         }
 
-        static void DeinitializeVolumeManager()
+        void DeinitializeVolumeManager()
         {
 #if UNITY_2023_2_OR_NEWER
-            if (VolumeManager.instance.isInitialized) { VolumeManager.instance.Deinitialize(); }
+            if (!m_VolumeDefaults) return;
+            if (VolumeManager.instance.isInitialized) VolumeManager.instance.Deinitialize();
+            foreach (var component in m_VolumeDefaults.components) CoreUtils.Destroy(component);
+            CoreUtils.Destroy(m_VolumeDefaults);
+            m_VolumeDefaults = null;
 #endif
         }
 
@@ -74,12 +104,6 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
             GraphicsSettings.useScriptableRenderPipelineBatching = false;
         }
 
-        void FindComputeKernels()
-        {
-            if (!IsComputeShaderSupportedPlatform()) { return; }
-            compressionCSKernels = FindCompressionKernels(m_Asset);
-        }
-
         internal protected void Allocate()
         {
             this.skyMaterial = CoreUtils.CreateEngineMaterial(m_Asset.renderPipelineResources.shaders.skyPS);
@@ -91,7 +115,9 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                 bloomMaterial = CoreUtils.CreateEngineMaterial(m_Asset.renderPipelineResources.shaders.bloomPS);
             this.finalBlitMaterial = CoreUtils.CreateEngineMaterial(m_Asset.renderPipelineResources.shaders.finalBlitPS);
 
-            FindComputeKernels();
+            overlayBlitMaterial = CoreUtils.CreateEngineMaterial(m_Asset.renderPipelineResources.shaders.finalBlitPS);
+            overlayBlitMaterial.SetInt("_OutputDstBlend", (int)BlendMode.OneMinusSrcAlpha);
+
             AllocateLighting();
         }
 
@@ -107,120 +133,124 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
             CoreUtils.Destroy(gradingMaterial);
             CoreUtils.Destroy(bloomMaterial);
             CoreUtils.Destroy(finalBlitMaterial);
-            compressionCSKernels = null;
+            CoreUtils.Destroy(overlayBlitMaterial);
             DisposeLighting();
             DeinitializeVolumeManager();
         }
 
-        void PushCameraParameters(Camera camera, PSXCamera psxCamera, CommandBuffer cmd, out int rasterizationWidth, out int rasterizationHeight, out Vector4 cameraAspectModeUVScaleBias, bool isPSXQualityEnabled)
+        static void ConfigureCamera(Camera camera, Rect viewport, out int rasterizationWidth, out int rasterizationHeight,
+            out Vector4 cameraAspectModeUVScaleBias, bool isPSXQualityEnabled)
         {
-            using (new ProfilingScope(cmd, PSXProfilingSamplers.s_PushCameraParameters))
-            {
-                var volumeSettings = VolumeManager.instance.stack.GetComponent<CameraVolume>();
-                if (!volumeSettings) volumeSettings = CameraVolume.@default;
+            var volumeSettings = VolumeManager.instance.stack.GetComponent<CameraVolume>();
+            if (!volumeSettings) volumeSettings = CameraVolume.@default;
 
-                if (isPSXQualityEnabled && volumeSettings.isFrameLimitEnabled.value)
+            if (isPSXQualityEnabled && volumeSettings.isFrameLimitEnabled.value)
+            {
+                QualitySettings.vSyncCount = 0; // VSync must be disabled
+                Application.targetFrameRate = volumeSettings.frameLimit.value;
+            }
+            else
+            {
+                // Render at platform's default framerate with vsync ON.
+                QualitySettings.vSyncCount = 1;
+                Application.targetFrameRate = -1;
+            }
+
+            int pixelWidth = Mathf.Max(1, Mathf.RoundToInt(viewport.width));
+            int pixelHeight = Mathf.Max(1, Mathf.RoundToInt(viewport.height));
+            camera.aspect = (float)pixelWidth / pixelHeight;
+            rasterizationWidth = pixelWidth;
+            rasterizationHeight = pixelHeight;
+            cameraAspectModeUVScaleBias = new Vector4(1.0f, 1.0f, 0.0f, 0.0f);
+            var width = volumeSettings.targetRasterizationResolutionWidth;
+            var height = volumeSettings.targetRasterizationResolutionHeight;
+            if (isPSXQualityEnabled && volumeSettings.aspectMode.value != CameraVolume.CameraAspectMode.Native
+                && (width.overrideState || height.overrideState))
+            {
+                if (width.overrideState) rasterizationWidth = Mathf.Min(rasterizationWidth, width.value);
+                if (height.overrideState) rasterizationHeight = Mathf.Min(rasterizationHeight, height.value);
+
+                // Only render locked aspect ratio in main game view.
+                // Force scene view to render with free aspect ratio so that users edit area is not cropped.
+                // This also works around an issue with the aspect ratio discrepancy between locked mode, and
+                // the built in unity gizmos that are rendered outside of the context of this render loop.
+                bool anamorphic = volumeSettings.aspectMode.value == CameraVolume.CameraAspectMode.Anamorphic;
+                if ((!anamorphic && !IsMainGameView(camera))
+                    || (volumeSettings.aspectMode.value == CameraVolume.CameraAspectMode.FreeStretch)
+                    || (volumeSettings.aspectMode.value == CameraVolume.CameraAspectMode.FreeFitPixelPerfect)
+                    || (volumeSettings.aspectMode.value == CameraVolume.CameraAspectMode.FreeCropPixelPerfect)
+                    || (volumeSettings.aspectMode.value == CameraVolume.CameraAspectMode.FreeBleedPixelPerfect))
                 {
-                    QualitySettings.vSyncCount = 0; // VSync must be disabled
-                    Application.targetFrameRate = volumeSettings.frameLimit.value;                
+                    // Use the overridden axis, or the shorter screen axis when both are set.
+                    if (height.overrideState && (!width.overrideState || pixelWidth >= pixelHeight))
+                        rasterizationWidth = Mathf.Max(1, Mathf.FloorToInt((float)rasterizationHeight * pixelWidth / pixelHeight + 0.5f));
+                    else
+                        rasterizationHeight = Mathf.Max(1, Mathf.FloorToInt((float)rasterizationWidth * pixelHeight / pixelWidth + 0.5f));
+                }
+
+                if (volumeSettings.aspectMode.value == CameraVolume.CameraAspectMode.FreeBleedPixelPerfect)
+                {
+                    // With Free Bleed Pixel Perfect, rasterization width and height are just targets.
+                    // The actual width and height are adjusted to get as close as possible to the target, while still remaining pixel perfect, and avoiding black bars.
+                    // This results in a change of aspect ratio unless the screen resolution is a perfect multiple of the rasterization resolution target.
+                    rasterizationWidth = pixelWidth / Mathf.CeilToInt((float)pixelWidth / (float)rasterizationWidth);
+                    rasterizationHeight = pixelHeight / Mathf.CeilToInt((float)pixelHeight / (float)rasterizationHeight);
+                }
+
+                // Compute uniform for handling the potential rasterization render target aspect ratio vs output render target aspect ratio discrepancy.
+                // This occurs due to rounding error, or due to locked rasterization aspect ratio (e.g. 4:3).
+                if ((volumeSettings.aspectMode.value == CameraVolume.CameraAspectMode.FreeFitPixelPerfect)
+                    || (volumeSettings.aspectMode.value == CameraVolume.CameraAspectMode.LockedFitPixelPerfect))
+                {
+                    float ratioX = (float)rasterizationWidth / (float)pixelWidth;
+                    float ratioY = (float)rasterizationHeight / (float)pixelHeight;
+                    float ratioXYMax = Mathf.Max(ratioX, ratioY);
+                    float uvScaleFitX = 1.0f / (ratioX * Mathf.Floor(1.0f / ratioXYMax));
+                    float uvScaleFitY = 1.0f / (ratioY * Mathf.Floor(1.0f / ratioXYMax));
+                    cameraAspectModeUVScaleBias = new Vector4(uvScaleFitX, uvScaleFitY, 0.5f - (0.5f * uvScaleFitX), 0.5f - (0.5f * uvScaleFitY));
+                }
+                else if (volumeSettings.aspectMode.value == CameraVolume.CameraAspectMode.FreeCropPixelPerfect)
+                {
+                    float ratioX = (float)rasterizationWidth / (float)pixelWidth;
+                    float ratioY = (float)rasterizationHeight / (float)pixelHeight;
+                    float ratioXYMin = Mathf.Min(ratioX, ratioY);
+                    float uvScaleCropX = 1.0f / (ratioX * Mathf.Ceil(1.0f / ratioXYMin));
+                    float uvScaleCropY = 1.0f / (ratioY * Mathf.Ceil(1.0f / ratioXYMin));
+                    cameraAspectModeUVScaleBias = new Vector4(uvScaleCropX, uvScaleCropY, 0.5f - (0.5f * uvScaleCropX), 0.5f - (0.5f * uvScaleCropY));
+                }
+                else if (volumeSettings.aspectMode.value == CameraVolume.CameraAspectMode.LockedFit)
+                {
+                    float ratioX = (float)rasterizationWidth / (float)pixelWidth;
+                    float ratioY = (float)rasterizationHeight / (float)pixelHeight;
+                    float ratioXYMax = Mathf.Max(ratioX, ratioY);
+                    float uvScaleStretchX = 1.0f / (ratioX / ratioXYMax);
+                    float uvScaleStretchY = 1.0f / (ratioY / ratioXYMax);
+                    cameraAspectModeUVScaleBias = new Vector4(uvScaleStretchX, uvScaleStretchY, 0.5f - (0.5f * uvScaleStretchX), 0.5f - (0.5f * uvScaleStretchY));
                 }
                 else
                 {
-                    // Render at platform's default framerate with vsync ON.
-                    QualitySettings.vSyncCount = 1;
-                    Application.targetFrameRate = -1;
+                    Debug.Assert(anamorphic || (volumeSettings.aspectMode.value == CameraVolume.CameraAspectMode.FreeStretch)
+                        || (volumeSettings.aspectMode.value == CameraVolume.CameraAspectMode.FreeBleedPixelPerfect));
+
+                    // No work to be done.
+                    // In the case of Free Stretch: just perform naive upscale, and accept the artifacts.
+                    // In the case of Free Bleed Pixel Perfect: No work to be done, we already ensured rasterization resolution is an even divisor of screen resolution.
+                    cameraAspectModeUVScaleBias = new Vector4(1.0f, 1.0f, 0.0f, 0.0f);
                 }
 
-                // Trigger camera to reset it's aspect ratio back to the screens aspect ratio.
-                // We force this reset here in case a previous frame had overridden the camera's aspect ratio via AspectMode.Locked.
-                camera.ResetAspect();
-                rasterizationWidth = camera.pixelWidth;
-                rasterizationHeight = camera.pixelHeight;
-                cameraAspectModeUVScaleBias = new Vector4(1.0f, 1.0f, 0.0f, 0.0f);
-                var width = volumeSettings.targetRasterizationResolutionWidth;
-                var height = volumeSettings.targetRasterizationResolutionHeight;
-                if (isPSXQualityEnabled && volumeSettings.aspectMode.value != CameraVolume.CameraAspectMode.Native
-                    && (width.overrideState || height.overrideState))
-                {
-                    if (width.overrideState) rasterizationWidth = Mathf.Min(rasterizationWidth, width.value);
-                    if (height.overrideState) rasterizationHeight = Mathf.Min(rasterizationHeight, height.value);
-                    
-                    // Only render locked aspect ratio in main game view.
-                    // Force scene view to render with free aspect ratio so that users edit area is not cropped.
-                    // This also works around an issue with the aspect ratio discrepancy between locked mode, and
-                    // the built in unity gizmos that are rendered outside of the context of this render loop.
-                    bool anamorphic = volumeSettings.aspectMode.value == CameraVolume.CameraAspectMode.Anamorphic;
-                    if ((!anamorphic && !IsMainGameView(camera))
-                        || (volumeSettings.aspectMode.value == CameraVolume.CameraAspectMode.FreeStretch)
-                        || (volumeSettings.aspectMode.value == CameraVolume.CameraAspectMode.FreeFitPixelPerfect)
-                        || (volumeSettings.aspectMode.value == CameraVolume.CameraAspectMode.FreeCropPixelPerfect)
-                        || (volumeSettings.aspectMode.value == CameraVolume.CameraAspectMode.FreeBleedPixelPerfect))
-                    {
-                        // Use the overridden axis, or the shorter screen axis when both are set.
-                        if (height.overrideState && (!width.overrideState || camera.pixelWidth >= camera.pixelHeight))
-                            rasterizationWidth = Mathf.Max(1, Mathf.FloorToInt((float)rasterizationHeight * camera.pixelWidth / camera.pixelHeight + 0.5f));
-                        else
-                            rasterizationHeight = Mathf.Max(1, Mathf.FloorToInt((float)rasterizationWidth * camera.pixelHeight / camera.pixelWidth + 0.5f));
-                    }
+                // Force the camera into the aspect ratio described by the targetRasterizationResolution parameters.
+                // While this can be approximately be equal to the fullscreen aspect ratio (in CameraAspectMode.FreeX modes),
+                // subtle change can occur from pixel rounding error.
+                // Non-square pixels are expanded to the display aspect during presentation.
+                camera.aspect = anamorphic ? (float)pixelWidth / pixelHeight
+                                         : (float)rasterizationWidth / rasterizationHeight;
+            }
+        }
 
-                    if (volumeSettings.aspectMode.value == CameraVolume.CameraAspectMode.FreeBleedPixelPerfect)
-                    {
-                        // With Free Bleed Pixel Perfect, rasterization width and height are just targets.
-                        // The actual width and height are adjusted to get as close as possible to the target, while still remaining pixel perfect, and avoiding black bars.
-                        // This results in a change of aspect ratio unless the screen resolution is a perfect multiple of the rasterization resolution target.
-                        rasterizationWidth = camera.pixelWidth / Mathf.CeilToInt((float)camera.pixelWidth / (float)rasterizationWidth);
-                        rasterizationHeight = camera.pixelHeight / Mathf.CeilToInt((float)camera.pixelHeight / (float)rasterizationHeight);
-                    }
-
-                    // Compute uniform for handling the potential rasterization render target aspect ratio vs output render target aspect ratio discrepancy.
-                    // This occurs due to rounding error, or due to locked rasterization aspect ratio (e.g. 4:3).
-                    if ((volumeSettings.aspectMode.value == CameraVolume.CameraAspectMode.FreeFitPixelPerfect)
-                        || (volumeSettings.aspectMode.value == CameraVolume.CameraAspectMode.LockedFitPixelPerfect))
-                    {
-                        float ratioX = (float)rasterizationWidth / (float)camera.pixelWidth;
-                        float ratioY = (float)rasterizationHeight / (float)camera.pixelHeight;
-                        float ratioXYMax = Mathf.Max(ratioX, ratioY);
-                        float uvScaleFitX = 1.0f / (ratioX * Mathf.Floor(1.0f / ratioXYMax));
-                        float uvScaleFitY = 1.0f / (ratioY * Mathf.Floor(1.0f / ratioXYMax));
-                        cameraAspectModeUVScaleBias = new Vector4(uvScaleFitX, uvScaleFitY, 0.5f - (0.5f * uvScaleFitX), 0.5f - (0.5f * uvScaleFitY));
-                    }
-                    else if (volumeSettings.aspectMode.value == CameraVolume.CameraAspectMode.FreeCropPixelPerfect)
-                    {
-                        float ratioX = (float)rasterizationWidth / (float)camera.pixelWidth;
-                        float ratioY = (float)rasterizationHeight / (float)camera.pixelHeight;
-                        float ratioXYMin = Mathf.Min(ratioX, ratioY);
-                        float uvScaleCropX = 1.0f / (ratioX * Mathf.Ceil(1.0f / ratioXYMin));
-                        float uvScaleCropY = 1.0f / (ratioY * Mathf.Ceil(1.0f / ratioXYMin));
-                        cameraAspectModeUVScaleBias = new Vector4(uvScaleCropX, uvScaleCropY, 0.5f - (0.5f * uvScaleCropX), 0.5f - (0.5f * uvScaleCropY));
-                    }
-                    else if (volumeSettings.aspectMode.value == CameraVolume.CameraAspectMode.LockedFit)
-                    {
-                        float ratioX = (float)rasterizationWidth / (float)camera.pixelWidth;
-                        float ratioY = (float)rasterizationHeight / (float)camera.pixelHeight;
-                        float ratioXYMax = Mathf.Max(ratioX, ratioY);
-                        float uvScaleStretchX = 1.0f / (ratioX / ratioXYMax);
-                        float uvScaleStretchY = 1.0f / (ratioY / ratioXYMax);
-                        cameraAspectModeUVScaleBias = new Vector4(uvScaleStretchX, uvScaleStretchY, 0.5f - (0.5f * uvScaleStretchX), 0.5f - (0.5f * uvScaleStretchY));
-                    }
-                    else
-                    {
-                        Debug.Assert(anamorphic || (volumeSettings.aspectMode.value == CameraVolume.CameraAspectMode.FreeStretch)
-                            || (volumeSettings.aspectMode.value == CameraVolume.CameraAspectMode.FreeBleedPixelPerfect));
-
-                        // No work to be done.
-                        // In the case of Free Stretch: just perform naive upscale, and accept the artifacts.
-                        // In the case of Free Bleed Pixel Perfect: No work to be done, we already ensured rasterization resolution is an even divisor of screen resolution.
-                        cameraAspectModeUVScaleBias = new Vector4(1.0f, 1.0f, 0.0f, 0.0f);
-                    }
-
-                    // Force the camera into the aspect ratio described by the targetRasterizationResolution parameters.
-                    // While this can be approximately be equal to the fullscreen aspect ratio (in CameraAspectMode.FreeX modes),
-                    // subtle change can occur from pixel rounding error.
-                    // Non-square pixels are expanded to the display aspect during presentation.
-                    camera.aspect = anamorphic ? (float)camera.pixelWidth / camera.pixelHeight
-                                             : (float)rasterizationWidth / rasterizationHeight;
-                }
-
+        static void PrepareCameraBuffers(PSXCamera psxCamera, CommandBuffer cmd, int rasterizationWidth, int rasterizationHeight)
+        {
+            using (new ProfilingScope(cmd, PSXProfilingSamplers.s_PushCameraParameters))
+            {
                 psxCamera.ResolveAccumulation(rasterizationWidth, rasterizationHeight);
                 var accumulation = psxCamera.accumulation;
                 psxCamera.UpdateBeginFrame(new PSXCamera.PSXCameraUpdateContext()
@@ -229,7 +259,6 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                     rasterizationHeight = rasterizationHeight,
                     rasterizationHistoryRequested = accumulation != null,
                     rasterizationPreUICopyRequested = accumulation && !accumulation.applyToUIOverlay.value,
-                    rasterizationRandomWriteRequested = IsComputeShaderSupportedPlatform(),
                     rasterizationDepthBufferRequested = EvaluateIsDepthBufferEnabledFromVolume()
                 });
             }
@@ -263,33 +292,46 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
             UnityEngine.Rendering.RenderPipeline.BeginFrameRendering(context, cameras);
 #endif
 
-            foreach (var camera in cameras)
+            try
             {
-                if (camera == null) { continue; }
+                foreach (var camera in cameras)
+                {
+                    if (!camera || camera.pixelWidth <= 0 || camera.pixelHeight <= 0) continue;
+                    RenderCamera(context, camera);
+                }
+            }
+            finally
+            {
+#if UNITY_6000_0_OR_NEWER
+                EndContextRendering(context, cameras);
+#else
+                EndFrameRendering(context, cameras);
+#endif
+            }
+        }
 
-                UnityEngine.Rendering.RenderPipeline.BeginCameraRendering(context, camera);
-
-                // TODO: Should we move this after we set the rasterization render target so that scene view UI is also pixelated?
+        void RenderCamera(ScriptableRenderContext context, Camera camera)
+        {
+            VolumeManager.instance.Update(camera.transform, camera.cullingMask);
+            bool isPSXQualityEnabled = EvaluateIsPSXQualityEnabledFromVolume() && CoreUtils.ArePostProcessesEnabled(camera);
+            // Projected shadows and other begin-camera listeners must see the same lens as culling.
+            Rect viewport = OutputViewport(camera);
+            if (viewport.width <= 0 || viewport.height <= 0) return;
+            float originalAspect = camera.aspect;
+            camera.ResetAspect();
+            bool customAspect = !Mathf.Approximately(originalAspect, camera.aspect);
+            bool overlay = PSXCamera.IsOverlay(camera);
+            ConfigureCamera(camera, viewport, out int rasterizationWidth, out int rasterizationHeight,
+                out Vector4 cameraAspectModeUVScaleBias, isPSXQualityEnabled);
+            try
+            {
+                BeginCameraRendering(context, camera);
                 DrawSceneViewUI(camera);
-
-                ScriptableCullingParameters cullingParameters;
-                if (!camera.TryGetCullingParameters(camera.stereoEnabled, out cullingParameters)) { continue; }
-
-                // Need to update the volume manager for the current camera before querying any volume parameter results.
-                // This triggers the volume manager to blend volume parameters spatially, based on the camera position. 
-                VolumeManager.instance.Update(camera.transform, camera.cullingMask);
-
-                bool isPSXQualityEnabled = EvaluateIsPSXQualityEnabledFromVolume();
-
-                // Disable PSX Quality effects if the editor post processing checkbox is disabled.
-                // This allows users to easily preview their raw geometry and textures without needing to toggle it in the volume system.
-                // This is important, since changes to the volume system will trigger changes to the volume profile on disk.
-                // We do not want to force diffs on files when users are just temporarily previewing things. 
-                isPSXQualityEnabled &= CoreUtils.ArePostProcessesEnabled(camera);
+                if (!camera.TryGetCullingParameters(camera.stereoEnabled, out var cullingParameters)) return;
 
                 var cmd = CommandBufferPool.Get(PSXStringConstants.s_CommandBufferRenderForwardStr);
                 PSXCamera psxCamera = PSXCamera.GetOrCreate(camera);
-                PushCameraParameters(camera, psxCamera, cmd, out int rasterizationWidth, out int rasterizationHeight, out Vector4 cameraAspectModeUVScaleBias, isPSXQualityEnabled);
+                PrepareCameraBuffers(psxCamera, cmd, rasterizationWidth, rasterizationHeight);
 
                 // Disable shadow casters completely as we currently do not support dynamic light sources.
                 cullingParameters.cullingOptions &= ~CullingOptions.ShadowCasters;
@@ -319,8 +361,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                 bool hdrIsSupported = false;
                 RTHandle rasterizationRT = psxCamera.GetCurrentFrameRT((int)PSXCameraFrameHistoryType.Rasterization);
                 RTHandle rasterizationDepthStencilRT = psxCamera.GetCurrentFrameRT((int)PSXCameraFrameHistoryType.RasterizationDepthStencil);
-                cmd.SetRenderTarget(rasterizationRT.rt, rasterizationDepthStencilRT.rt);
-                PSXRenderPipeline.SetViewport(cmd, rasterizationRT);
+                BindRasterTarget(cmd, rasterizationRT, rasterizationDepthStencilRT);
                 {
                     // Clear background to fog color to create seamless blend between forward-rendered fog, and "sky" / infinity.
                     PushGlobalRasterizationParameters(camera, cmd, rasterizationRT, rasterizationWidth, rasterizationHeight, hdrIsSupported);
@@ -332,10 +373,14 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                     PushDynamicLightingParameters(camera, cmd, ref cullingResults);
                     PushSkyParameters(camera, cmd, skyMaterial, m_Asset, rasterizationWidth, rasterizationHeight);
                     PushTerrainGrassParameters(camera, cmd, m_Asset, rasterizationWidth, rasterizationHeight);
-                    PSXRenderPipeline.DrawFullScreenQuad(cmd, skyMaterial);
+                    // Weapon cameras own fresh depth and composite premultiplied colour over the last present.
+                    cmd.SetGlobalInt(OverlayCamera, overlay ? 1 : 0);
+                    if (overlay) cmd.ClearRenderTarget(false, true, Color.clear);
+                    else DrawFullScreenQuad(cmd, skyMaterial);
                     context.ExecuteCommandBuffer(cmd);
                     CommandBufferPool.Release(cmd);
 
+                    PrepareEmissionBloom(context, camera, cullingResults, rasterizationDepthStencilRT, isPSXQualityEnabled);
                     DrawBackgroundOpaque(context, camera, ref cullingResults);
                     DrawBackgroundTransparent(context, camera, ref cullingResults);
 
@@ -353,8 +398,9 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                     if (isPSXQualityEnabled)
                     {
                         DrawBloom(cmd, camera, rasterizationRT, rasterizationDepthStencilRT, rasterizationWidth, rasterizationHeight);
-                        DrawEmissionBloom(context, camera, cullingResults, cmd, rasterizationRT, rasterizationDepthStencilRT, rasterizationWidth, rasterizationHeight);
-                        DrawColorGrading(cmd, rasterizationRT, rasterizationDepthStencilRT, rasterizationWidth, rasterizationHeight);
+                        DrawEmissionBloom(context, camera, cmd, rasterizationRT, rasterizationDepthStencilRT, rasterizationWidth, rasterizationHeight);
+                        // A grading lift or a block compressor can turn transparent black into a visible veil.
+                        if (!overlay) DrawColorGrading(cmd, rasterizationRT, rasterizationDepthStencilRT, rasterizationWidth, rasterizationHeight);
                     }
                     TryDrawAccumulationMotionBlurPreUIOverlay(psxCamera, cmd, accumulationMotionBlurMaterial, copyColorRespectFlipYMaterial);
                     PushPreUIOverlayParameters(camera, cmd);
@@ -374,14 +420,13 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                 {
                     TryDrawAccumulationMotionBlurPostUIOverlay(psxCamera, cmd, accumulationMotionBlurMaterial);
                 }
-                cmd.SetRenderTarget(camera.targetTexture);
-                PSXRenderPipeline.SetViewport(cmd, camera, camera.targetTexture);
+                BindOutput(cmd, camera);
                 {
                     PushGlobalPostProcessingParameters(camera, cmd, rasterizationRT, rasterizationWidth, rasterizationHeight, cameraAspectModeUVScaleBias);
-                    PushCompressionParameters(camera, cmd, m_Asset, rasterizationRT, compressionCSKernels);
-                    DrawFinalOutput(cmd, isPSXQualityEnabled);
+                    DrawFinalOutput(cmd, isPSXQualityEnabled, overlay);
+                    cmd.SetGlobalInt(OverlayCamera, 0);
 
-                    TryDrawAccumulationMotionBlurFinalBlit(psxCamera, cmd, camera.targetTexture, copyColorRespectFlipYMaterial);
+                    TryDrawAccumulationMotionBlurFinalBlit(psxCamera, cmd, copyColorRespectFlipYMaterial);
                 }
                 
                 context.ExecuteCommandBuffer(cmd);
@@ -389,18 +434,22 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                 context.Submit();
 
                 psxCamera.UpdateEndFrame();
-
-                // Reset any modifications to the cameras aspect ratio so that built in unity handles draw normally.
-                camera.ResetAspect();
-
-                UnityEngine.Rendering.RenderPipeline.EndCameraRendering(context, camera);
+            }
+            finally
+            {
+                if (camera)
+                {
+                    camera.ResetAspect();
+                    if (customAspect) camera.aspect = originalAspect;
+                }
+                EndCameraRendering(context, camera);
             }
         }
 
         static readonly int OutputFilter = Shader.PropertyToID("_PS2Output");
         static readonly int OutputField = Shader.PropertyToID("_PS2Field");
 
-        void DrawFinalOutput(CommandBuffer cmd, bool qualityEnabled)
+        void DrawFinalOutput(CommandBuffer cmd, bool qualityEnabled, bool overlay)
         {
             var output = qualityEnabled ? VolumeManager.instance.stack.GetComponent<PS2OutputVolume>() : null;
             bool filter = output && output.isEnabled.value;
@@ -417,7 +466,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                     frameRead ? 1 : 0, 0, 0));
             }
             // Select exactly one pass. DrawFullScreenQuad draws all material passes.
-            cmd.DrawMesh(fullscreenMesh, Matrix4x4.identity, finalBlitMaterial, 0, filter ? 1 : 0);
+            cmd.DrawMesh(fullscreenMesh, Matrix4x4.identity, overlay ? overlayBlitMaterial : finalBlitMaterial, 0, filter ? 1 : 0);
         }
 
         private bool TryUpdateFrameCount(
@@ -668,7 +717,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                 if (!volumeSettings) volumeSettings = CameraVolume.@default;
 
                 bool isClearDepthAfterBackgroundEnabled = volumeSettings.isClearDepthAfterBackgroundEnabled.value;
-                if (isClearDepthAfterBackgroundEnabled)
+                if (volumeSettings.isDepthBufferEnabled.value && isClearDepthAfterBackgroundEnabled)
                 {
                     Color clearColorUnused = Color.black;
                     CoreUtils.ClearRenderTarget(cmd, ClearFlag.Depth, clearColorUnused);
@@ -684,7 +733,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                 if (!volumeSettings) volumeSettings = CameraVolume.@default;
 
                 bool isClearDepthBeforeUIEnabled = volumeSettings.isClearDepthBeforeUIEnabled.value;
-                if (isClearDepthBeforeUIEnabled)
+                if (volumeSettings.isDepthBufferEnabled.value && isClearDepthBeforeUIEnabled)
                 {
                     Color clearColorUnused = Color.black;
                     CoreUtils.ClearRenderTarget(cmd, ClearFlag.Depth, clearColorUnused);
@@ -987,8 +1036,8 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
         {
             using (new ProfilingScope(cmd, PSXProfilingSamplers.s_PushGlobalRasterizationParameters))
             {
-                Color clearColorUnused = Color.black;
-                cmd.ClearRenderTarget(clearDepth: true, clearColor: false, backgroundColor: clearColorUnused);
+                if (EvaluateIsDepthBufferEnabledFromVolume())
+                    cmd.ClearRenderTarget(clearDepth: true, clearColor: false, backgroundColor: Color.black);
                 cmd.SetGlobalVector(PSXShaderIDs._ScreenSize, new Vector4(rasterizationWidth, rasterizationHeight, 1.0f / (float)rasterizationWidth, 1.0f / (float)rasterizationHeight));
                 cmd.SetGlobalVector(PSXShaderIDs._ScreenSizeRasterization, new Vector4(rasterizationWidth, rasterizationHeight, 1.0f / (float)rasterizationWidth, 1.0f / (float)rasterizationHeight));
                 cmd.SetGlobalVector(PSXShaderIDs._ScreenSizeRasterizationRTScaled, new Vector4(rasterizationRT.rt.width, rasterizationRT.rt.height, 1.0f / (float)rasterizationRT.rt.width, 1.0f / (float)rasterizationRT.rt.height));
@@ -1066,7 +1115,8 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                 
                 cmd.SetGlobalInt(PSXShaderIDs._FlipY, flipY ? 1 : 0);
                 cmd.SetGlobalVector(PSXShaderIDs._CameraAspectModeUVScaleBias, cameraAspectModeUVScaleBiasWithRTScale);
-                cmd.SetGlobalVector(PSXShaderIDs._ScreenSize, new Vector4(camera.pixelWidth, camera.pixelHeight, 1.0f / (float)camera.pixelWidth, 1.0f / (float)camera.pixelHeight));
+                Rect viewport = OutputViewport(camera);
+                cmd.SetGlobalVector(PSXShaderIDs._ScreenSize, new Vector4(viewport.width, viewport.height, 1f / viewport.width, 1f / viewport.height));
                 cmd.SetGlobalVector(PSXShaderIDs._ScreenSizeRasterization, new Vector4(rasterizationWidth, rasterizationHeight, 1.0f / (float)rasterizationWidth, 1.0f / (float)rasterizationHeight));
                 cmd.SetGlobalVector(PSXShaderIDs._ScreenSizeRasterizationRTScaled, new Vector4(rasterizationRT.rt.width, rasterizationRT.rt.height, 1.0f / (float)rasterizationRT.rt.width, 1.0f / (float)rasterizationRT.rt.height));
                 cmd.SetGlobalTexture(PSXShaderIDs._FrameBufferTexture, rasterizationRT);
@@ -1098,67 +1148,6 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
             }
 
             return ditherTexture;
-        }
-
-        static int ComputeCompressionKernelIndex(CompressionVolume.CompressionMode mode, CompressionVolume.CompressionColorspace colorspace)
-        {
-            // WARNING: this kernel LUT calculation needs to stay in sync with both the kernel declarations in compression.compute,
-            // and the enum definitions in CompressionVolume.
-            // We need to manually compute and bookkeep kernel indices this way because 2019.3 does not support multi-compile keywords in compute shaders.
-            int compressionKernelIndex = (int)mode * 6 + (int)colorspace;
-            return compressionKernelIndex;
-        }
-
-        int[] FindCompressionKernels(PSXRenderPipelineAsset asset)
-        {
-            Debug.Assert(asset.renderPipelineResources.shaders.compressionCS, "Error: CompressionCS compute shader is unassigned in render pipeline resources. Assign a valid reference to this compute shader inside of render pipeline resources in the inspector.");
-            
-            int[] kernels = new int[PSXComputeKernels.s_COMPRESSION.Length];
-            
-            for (int i = 0, iLen = PSXComputeKernels.s_COMPRESSION.Length; i < iLen; ++i)
-            {
-                kernels[i] = asset.renderPipelineResources.shaders.compressionCS.FindKernel(PSXComputeKernels.s_COMPRESSION[i]);
-            }
-
-            return kernels;
-        }
-
-        static void PushCompressionParameters(Camera camera, CommandBuffer cmd, PSXRenderPipelineAsset asset, RenderTexture rasterizationRT, int[] compressionCSKernels)
-        {
-            if (!IsComputeShaderSupportedPlatform()) { return; }
-
-            using (new ProfilingScope(cmd, PSXProfilingSamplers.s_PushCompressionParameters))
-            {
-                var volumeSettings = VolumeManager.instance.stack.GetComponent<CompressionVolume>();
-                if (!volumeSettings) volumeSettings = CompressionVolume.@default;
-
-                bool isEnabled = volumeSettings.isEnabled.value || (volumeSettings.weight.value < 1e-5f);
-                if (!isEnabled) { return; }
-
-                int compressionKernelIndex = ComputeCompressionKernelIndex(volumeSettings.mode.value, volumeSettings.colorspace.value);
-                int compressionKernel = compressionCSKernels[compressionKernelIndex];
-
-                cmd.SetComputeFloatParam(asset.renderPipelineResources.shaders.compressionCS, PSXShaderIDs._CompressionWeight, volumeSettings.weight.value);
-
-                float compressionAccuracyThreshold = Mathf.Lerp(4.0f, 1e-5f, volumeSettings.accuracy.value);
-                float compressionAccuracyThresholdInverse = 1.0f / compressionAccuracyThreshold;
-                cmd.SetComputeVectorParam(asset.renderPipelineResources.shaders.compressionCS, PSXShaderIDs._CompressionAccuracyThresholdAndInverse,
-                    new Vector2(compressionAccuracyThreshold, compressionAccuracyThresholdInverse)
-                );
-                cmd.SetComputeVectorParam(asset.renderPipelineResources.shaders.compressionCS, PSXShaderIDs._CompressionSourceIndicesMinMax,
-                    new Vector4(0, 0, rasterizationRT.width - 1, rasterizationRT.height - 1)
-                );
-
-                float chromaQuantizationScale = Mathf.Lerp(16.0f, 256.0f, volumeSettings.accuracy.value);
-                cmd.SetComputeVectorParam(asset.renderPipelineResources.shaders.compressionCS, PSXShaderIDs._CompressionChromaQuantizationScaleAndInverse,
-                    new Vector2(chromaQuantizationScale, 1.0f / chromaQuantizationScale)
-                );
-
-                cmd.SetComputeTextureParam(asset.renderPipelineResources.shaders.compressionCS, compressionKernel, PSXShaderIDs._CompressionSource, rasterizationRT);
-            
-                // TODO: Fix this when the rounding doesn't work.
-                cmd.DispatchCompute(asset.renderPipelineResources.shaders.compressionCS, compressionKernel, (rasterizationRT.width + 7) / 8, (rasterizationRT.height + 7) / 8, 1);
-            }
         }
 
         static void PushSkyParameters(Camera camera, CommandBuffer cmd, Material skyMaterial, PSXRenderPipelineAsset asset, int rasterizationWidth, int rasterizationHeight)
@@ -1214,13 +1203,12 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                 SkyVolume.TextureFilterMode textureFilterMode = volumeSettings.textureFilterMode.value;
                 switch (textureFilterMode)
                 {
+                    default: // Includes legacy filter values.
                     case SkyVolume.TextureFilterMode.TextureImportSettings:
                     {
                         skyMaterial.EnableKeyword(PSXShaderKeywords.s_TEXTURE_FILTER_MODE_TEXTURE_IMPORT_SETTINGS);
                         skyMaterial.DisableKeyword(PSXShaderKeywords.s_TEXTURE_FILTER_MODE_POINT);
                         skyMaterial.DisableKeyword(PSXShaderKeywords.s_TEXTURE_FILTER_MODE_POINT_MIPMAPS);
-                        skyMaterial.DisableKeyword(PSXShaderKeywords.s_TEXTURE_FILTER_MODE_N64);
-                        skyMaterial.DisableKeyword(PSXShaderKeywords.s_TEXTURE_FILTER_MODE_N64_MIPMAPS);
                         break;
                     }
 
@@ -1229,8 +1217,6 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                         skyMaterial.DisableKeyword(PSXShaderKeywords.s_TEXTURE_FILTER_MODE_TEXTURE_IMPORT_SETTINGS);
                         skyMaterial.EnableKeyword(PSXShaderKeywords.s_TEXTURE_FILTER_MODE_POINT);
                         skyMaterial.DisableKeyword(PSXShaderKeywords.s_TEXTURE_FILTER_MODE_POINT_MIPMAPS);
-                        skyMaterial.DisableKeyword(PSXShaderKeywords.s_TEXTURE_FILTER_MODE_N64);
-                        skyMaterial.DisableKeyword(PSXShaderKeywords.s_TEXTURE_FILTER_MODE_N64_MIPMAPS);
                         break;
                     }
 
@@ -1239,36 +1225,9 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                         skyMaterial.DisableKeyword(PSXShaderKeywords.s_TEXTURE_FILTER_MODE_TEXTURE_IMPORT_SETTINGS);
                         skyMaterial.DisableKeyword(PSXShaderKeywords.s_TEXTURE_FILTER_MODE_POINT);
                         skyMaterial.EnableKeyword(PSXShaderKeywords.s_TEXTURE_FILTER_MODE_POINT_MIPMAPS);
-                        skyMaterial.DisableKeyword(PSXShaderKeywords.s_TEXTURE_FILTER_MODE_N64);
-                        skyMaterial.DisableKeyword(PSXShaderKeywords.s_TEXTURE_FILTER_MODE_N64_MIPMAPS);
                         break;
                     }
 
-                    case SkyVolume.TextureFilterMode.N64:
-                    {
-                        skyMaterial.DisableKeyword(PSXShaderKeywords.s_TEXTURE_FILTER_MODE_TEXTURE_IMPORT_SETTINGS);
-                        skyMaterial.DisableKeyword(PSXShaderKeywords.s_TEXTURE_FILTER_MODE_POINT);
-                        skyMaterial.DisableKeyword(PSXShaderKeywords.s_TEXTURE_FILTER_MODE_POINT_MIPMAPS);
-                        skyMaterial.EnableKeyword(PSXShaderKeywords.s_TEXTURE_FILTER_MODE_N64);
-                        skyMaterial.DisableKeyword(PSXShaderKeywords.s_TEXTURE_FILTER_MODE_N64_MIPMAPS);
-                        break;
-                    }
-
-                    case SkyVolume.TextureFilterMode.N64Mipmaps:
-                    {
-                        skyMaterial.DisableKeyword(PSXShaderKeywords.s_TEXTURE_FILTER_MODE_TEXTURE_IMPORT_SETTINGS);
-                        skyMaterial.DisableKeyword(PSXShaderKeywords.s_TEXTURE_FILTER_MODE_POINT);
-                        skyMaterial.DisableKeyword(PSXShaderKeywords.s_TEXTURE_FILTER_MODE_POINT_MIPMAPS);
-                        skyMaterial.DisableKeyword(PSXShaderKeywords.s_TEXTURE_FILTER_MODE_N64);
-                        skyMaterial.EnableKeyword(PSXShaderKeywords.s_TEXTURE_FILTER_MODE_N64_MIPMAPS);
-                        break;
-                    }
-
-                    default:
-                    {
-                        Debug.Assert(false, "Error: Encountered unsupported TextureFilterMode.");
-                        break;
-                    }
                 }
 
                 Color skyColor;
@@ -1338,13 +1297,12 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                 TerrainGrassVolume.TextureFilterMode textureFilterMode = volumeSettings.textureFilterMode.value;
                 switch (textureFilterMode)
                 {
+                    default: // Includes legacy filter values.
                     case TerrainGrassVolume.TextureFilterMode.TextureImportSettings:
                         {
                             cmd.EnableShaderKeyword(PSXShaderKeywords.s_TERRAIN_GRASS_TEXTURE_FILTER_MODE_TEXTURE_IMPORT_SETTINGS);
                             cmd.DisableShaderKeyword(PSXShaderKeywords.s_TERRAIN_GRASS_TEXTURE_FILTER_MODE_POINT);
                             cmd.DisableShaderKeyword(PSXShaderKeywords.s_TERRAIN_GRASS_TEXTURE_FILTER_MODE_POINT_MIPMAPS);
-                            cmd.DisableShaderKeyword(PSXShaderKeywords.s_TERRAIN_GRASS_TEXTURE_FILTER_MODE_N64);
-                            cmd.DisableShaderKeyword(PSXShaderKeywords.s_TERRAIN_GRASS_TEXTURE_FILTER_MODE_N64_MIPMAPS);
                             break;
                         }
 
@@ -1353,8 +1311,6 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                             cmd.DisableShaderKeyword(PSXShaderKeywords.s_TERRAIN_GRASS_TEXTURE_FILTER_MODE_TEXTURE_IMPORT_SETTINGS);
                             cmd.EnableShaderKeyword(PSXShaderKeywords.s_TERRAIN_GRASS_TEXTURE_FILTER_MODE_POINT);
                             cmd.DisableShaderKeyword(PSXShaderKeywords.s_TERRAIN_GRASS_TEXTURE_FILTER_MODE_POINT_MIPMAPS);
-                            cmd.DisableShaderKeyword(PSXShaderKeywords.s_TERRAIN_GRASS_TEXTURE_FILTER_MODE_N64);
-                            cmd.DisableShaderKeyword(PSXShaderKeywords.s_TERRAIN_GRASS_TEXTURE_FILTER_MODE_N64_MIPMAPS);
                             break;
                         }
 
@@ -1363,36 +1319,9 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                             cmd.DisableShaderKeyword(PSXShaderKeywords.s_TERRAIN_GRASS_TEXTURE_FILTER_MODE_TEXTURE_IMPORT_SETTINGS);
                             cmd.DisableShaderKeyword(PSXShaderKeywords.s_TERRAIN_GRASS_TEXTURE_FILTER_MODE_POINT);
                             cmd.EnableShaderKeyword(PSXShaderKeywords.s_TERRAIN_GRASS_TEXTURE_FILTER_MODE_POINT_MIPMAPS);
-                            cmd.DisableShaderKeyword(PSXShaderKeywords.s_TERRAIN_GRASS_TEXTURE_FILTER_MODE_N64);
-                            cmd.DisableShaderKeyword(PSXShaderKeywords.s_TERRAIN_GRASS_TEXTURE_FILTER_MODE_N64_MIPMAPS);
                             break;
                         }
 
-                    case TerrainGrassVolume.TextureFilterMode.N64:
-                        {
-                            cmd.DisableShaderKeyword(PSXShaderKeywords.s_TERRAIN_GRASS_TEXTURE_FILTER_MODE_TEXTURE_IMPORT_SETTINGS);
-                            cmd.DisableShaderKeyword(PSXShaderKeywords.s_TERRAIN_GRASS_TEXTURE_FILTER_MODE_POINT);
-                            cmd.DisableShaderKeyword(PSXShaderKeywords.s_TERRAIN_GRASS_TEXTURE_FILTER_MODE_POINT_MIPMAPS);
-                            cmd.EnableShaderKeyword(PSXShaderKeywords.s_TERRAIN_GRASS_TEXTURE_FILTER_MODE_N64);
-                            cmd.DisableShaderKeyword(PSXShaderKeywords.s_TERRAIN_GRASS_TEXTURE_FILTER_MODE_N64_MIPMAPS);
-                            break;
-                        }
-
-                    case TerrainGrassVolume.TextureFilterMode.N64Mipmaps:
-                        {
-                            cmd.DisableShaderKeyword(PSXShaderKeywords.s_TERRAIN_GRASS_TEXTURE_FILTER_MODE_TEXTURE_IMPORT_SETTINGS);
-                            cmd.DisableShaderKeyword(PSXShaderKeywords.s_TERRAIN_GRASS_TEXTURE_FILTER_MODE_POINT);
-                            cmd.DisableShaderKeyword(PSXShaderKeywords.s_TERRAIN_GRASS_TEXTURE_FILTER_MODE_POINT_MIPMAPS);
-                            cmd.DisableShaderKeyword(PSXShaderKeywords.s_TERRAIN_GRASS_TEXTURE_FILTER_MODE_N64);
-                            cmd.EnableShaderKeyword(PSXShaderKeywords.s_TERRAIN_GRASS_TEXTURE_FILTER_MODE_N64_MIPMAPS);
-                            break;
-                        }
-
-                    default:
-                        {
-                            Debug.Assert(false, "Error: Encountered unsupported TextureFilterMode.");
-                            break;
-                        }
                 }
             }
         }
@@ -1408,7 +1337,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                     if (psxCamera.GetCameraAccumulationMotionBlurFrameCount() > 0)
                     {
                         PSXRenderPipeline.PushAccumulationMotionBlurParameters(psxCamera, cmd, volumeSettings);
-                        PSXRenderPipeline.DrawFullScreenQuad(cmd, accumulationMotionBlurMaterial);
+                        cmd.DrawMesh(fullscreenMesh, Matrix4x4.identity, accumulationMotionBlurMaterial, 0, PSXCamera.IsOverlay(psxCamera.camera) ? 1 : 0);
                     }
 
                     RTHandle rasterizationCurrentRT = psxCamera.GetCurrentFrameRT((int)PSXCameraFrameHistoryType.Rasterization);
@@ -1419,8 +1348,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                     // The above blit changes the global state of our bound render target.
                     // Switch the global bound render target back to the one we were rendering with before.
                     RTHandle rasterizationDepthStencilCurrentRT = psxCamera.GetCurrentFrameRT((int)PSXCameraFrameHistoryType.RasterizationDepthStencil);
-                    cmd.SetRenderTarget(rasterizationCurrentRT, rasterizationDepthStencilCurrentRT);
-                    PSXRenderPipeline.SetViewport(cmd, rasterizationCurrentRT);
+                    BindRasterTarget(cmd, rasterizationCurrentRT, rasterizationDepthStencilCurrentRT);
                 }
             }
         }
@@ -1433,12 +1361,12 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                 if (volumeSettings && volumeSettings.applyToUIOverlay.value && psxCamera.GetCameraAccumulationMotionBlurFrameCount() > 0)
                 {
                     PSXRenderPipeline.PushAccumulationMotionBlurParameters(psxCamera, cmd, volumeSettings);
-                    PSXRenderPipeline.DrawFullScreenQuad(cmd, accumulationMotionBlurMaterial);
+                    cmd.DrawMesh(fullscreenMesh, Matrix4x4.identity, accumulationMotionBlurMaterial, 0, PSXCamera.IsOverlay(psxCamera.camera) ? 1 : 0);
                 }
             }
         }
 
-        static void TryDrawAccumulationMotionBlurFinalBlit(PSXCamera psxCamera, CommandBuffer cmd, RenderTexture renderTargetCurrent, Material copyColorRespectFlipYMaterial)
+        static void TryDrawAccumulationMotionBlurFinalBlit(PSXCamera psxCamera, CommandBuffer cmd, Material copyColorRespectFlipYMaterial)
         {
             using (new ProfilingScope(cmd, PSXProfilingSamplers.s_DrawAccumulationMotionBlurFinalBlit))
             {
@@ -1455,8 +1383,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                     // Bind back our previous render target to avoid non-obvious side effects.
                     // This actually is necessary in the editor. It seems the final camera render target needs to be bound before the context is submitted,
                     // otherwise we get this error spilling: Dimensions of color surface does not match dimensions of depth surface.
-                    cmd.SetRenderTarget(renderTargetCurrent);
-                    PSXRenderPipeline.SetViewport(cmd, psxCamera.camera, renderTargetCurrent);
+                    BindOutput(cmd, psxCamera.camera);
                 }
             }
         }
@@ -1612,8 +1539,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                 foreach (var decal in m_VisibleDecals)
                     cmd.DrawMesh(decal.cubeMesh, decal.GetDrawMatrix(), decal.material, 0, 0, decal.GetPropertyBlock());
             }
-            cmd.SetRenderTarget(color.rt, depth.rt);
-            SetViewport(cmd, color);
+            BindRasterTarget(cmd, color, depth);
             cmd.SetGlobalTexture(PSXShaderIDs._PSXDecalScale, s_DecalTargets[0]);
             cmd.SetGlobalTexture(PSXShaderIDs._PSXDecalOffset, s_DecalTargets[1]);
             cmd.SetGlobalInt(PSXShaderIDs._PSXDecalPass, 2);
@@ -1715,6 +1641,28 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
 #endif
         }
 
+        // Only PSXLit's transparent pass writes premultiplied coverage for a depth-only camera.
+        // Leave custom passes (including RGB-only shields) in the same sort order with their own state.
+        static readonly ShaderTagId OverlayBlend = new ShaderTagId("PSXOverlayBlend");
+        static readonly ShaderTagId Coverage = new ShaderTagId("Coverage");
+
+        static RendererList CreateOverlayList(ScriptableRenderContext context, RendererListDesc desc)
+        {
+            var parameters = RendererListDesc.ConvertToParameters(desc);
+            using var tags = new Unity.Collections.NativeArray<ShaderTagId>(1, Unity.Collections.Allocator.Temp);
+            using var states = new Unity.Collections.NativeArray<RenderStateBlock>(1, Unity.Collections.Allocator.Temp);
+            var blend = BlendState.defaultValue;
+            blend.blendState0 = new RenderTargetBlendState(ColorWriteMask.All,
+                BlendMode.One, BlendMode.OneMinusSrcAlpha, BlendMode.One, BlendMode.OneMinusSrcAlpha);
+            tags.AsSpan()[0] = Coverage;
+            states.AsSpan()[0] = new RenderStateBlock(RenderStateMask.Blend) { blendState = blend };
+            parameters.tagName = OverlayBlend;
+            parameters.isPassTagName = true;
+            parameters.tagValues = tags;
+            parameters.stateBlocks = states;
+            return context.CreateRendererList(ref parameters);
+        }
+
         static void DrawTransparent(ScriptableRenderContext context, Camera camera, RenderQueueRange range, ref CullingResults cullingResults)
         {
 #if UNITY_6000_0_OR_NEWER
@@ -1727,7 +1675,9 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                 renderingLayerMask = UInt32.MaxValue, // Everything
                 renderQueueRange = range
             };
-            var rendererList = context.CreateRendererList(rendererListDesc);
+            var rendererList = PSXCamera.IsOverlay(camera)
+                ? CreateOverlayList(context, rendererListDesc)
+                : context.CreateRendererList(rendererListDesc);
 
             var cmd = CommandBufferPool.Get(PSXStringConstants.s_CommandBufferRenderTransparentStr);
             cmd.DrawRendererList(rendererList);
@@ -1811,17 +1761,32 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
             CoreUtils.SetViewport(cmd, target);
         }
 
-        static void SetViewport(CommandBuffer cmd, Camera camera, RenderTexture target)
+        static void BindRasterTarget(CommandBuffer cmd, RTHandle color, RTHandle depth)
         {
-            int width = camera.pixelWidth;
-            int height = camera.pixelHeight;
-            if (target != null)
-            {
-                width = target.width;
-                height = target.height;
-            }
-            
-            cmd.SetViewport(new Rect(0.0f, 0.0f, width, height));
+            if (depth != null) cmd.SetRenderTarget(color.rt, depth.rt);
+            else cmd.SetRenderTarget(color.rt);
+            SetViewport(cmd, color);
+        }
+
+        internal static Rect OutputViewport(Camera camera)
+        {
+            if (!camera.targetTexture) return camera.pixelRect;
+            // Unity can report the entire texture as the pixel rect. Round shared boundaries once.
+            Rect rect = camera.rect;
+            int width = camera.targetTexture.width, height = camera.targetTexture.height;
+            return Rect.MinMaxRect(Mathf.Round(rect.xMin * width), Mathf.Round(rect.yMin * height),
+                Mathf.Round(rect.xMax * width), Mathf.Round(rect.yMax * height));
+        }
+
+        static void BindOutput(CommandBuffer cmd, Camera camera)
+        {
+            // Load preserves pixels drawn earlier outside this viewport and behind a depth-only camera.
+            RenderTexture target = camera.targetTexture;
+            RenderTargetIdentifier output = target
+                ? new RenderTargetIdentifier(target)
+                : new RenderTargetIdentifier(BuiltinRenderTextureType.CameraTarget);
+            cmd.SetRenderTarget(output, RenderBufferLoadAction.Load, RenderBufferStoreAction.Store);
+            cmd.SetViewport(OutputViewport(camera));
         }
 
         static Mesh s_FullscreenMesh = null;
@@ -1892,53 +1857,6 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
 #if UNITY_EDITOR
             if (UnityEditor.Handles.ShouldRenderGizmos())
                 context.DrawGizmos(camera, gizmoSubset);
-#endif
-        }
-
-        public static bool IsComputeShaderSupportedPlatform()
-        {
-            if(!SystemInfo.supportsComputeShaders) { return false; }
-
-#if UNITY_EDITOR
-            UnityEditor.BuildTarget buildTarget = UnityEditor.EditorUserBuildSettings.activeBuildTarget;
-
-            if (buildTarget == UnityEditor.BuildTarget.StandaloneWindows ||
-                buildTarget == UnityEditor.BuildTarget.StandaloneWindows64 ||
-                buildTarget == UnityEditor.BuildTarget.StandaloneLinux64 ||
-#if !UNITY_2023_1_OR_NEWER
-                buildTarget == UnityEditor.BuildTarget.Stadia ||
-#endif
-                buildTarget == UnityEditor.BuildTarget.StandaloneOSX ||
-                buildTarget == UnityEditor.BuildTarget.WSAPlayer ||
-                buildTarget == UnityEditor.BuildTarget.XboxOne ||
-                buildTarget == UnityEditor.BuildTarget.PS4 ||
-                buildTarget == UnityEditor.BuildTarget.iOS ||
-                buildTarget == UnityEditor.BuildTarget.Switch)
-            {
-                return true;
-            }
-            else
-            {
-                return false;
-            }
-#else
-            if (Application.platform == RuntimePlatform.WindowsPlayer ||
-                Application.platform == RuntimePlatform.OSXPlayer ||
-                Application.platform == RuntimePlatform.LinuxPlayer ||
-                Application.platform == RuntimePlatform.PS4 ||
-                Application.platform == RuntimePlatform.XboxOne ||
-                Application.platform == RuntimePlatform.Switch
-#if !UNITY_2023_1_OR_NEWER
-                || Application.platform == RuntimePlatform.Stadia
-#endif
-            )
-            {
-                return true;
-            }
-            else
-            {
-                return false;
-            }
 #endif
         }
 

@@ -141,7 +141,10 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
 
             if (m_Material == null)
             {
-                Shader shader = Shader.Find("PSX/PSXDecal");
+                var pipeline = GraphicsSettings.currentRenderPipeline as PSXRenderPipelineAsset;
+                Shader shader = pipeline?.renderPipelineResources?.shaders?.decalPS;
+                // Older resource assets may predate the serialized shader reference.
+                if (!shader) shader = Shader.Find("PSX/PSXDecal");
                 if (shader == null)
                 {
                     Debug.LogError("PSXDecalProjector: Could not find shader 'PSX/PSXDecal'", this);

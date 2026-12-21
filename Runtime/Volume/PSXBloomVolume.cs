@@ -23,6 +23,8 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
         public ClampedFloatParameter shadowPreservation = new ClampedFloatParameter(0f, 0f, 1f);
         [Tooltip("Extra HDR glow from participating materials. Zero skips the emission pass.")]
         public ClampedFloatParameter emissionStrength = new ClampedFloatParameter(0f, 0f, 2f);
+        [Tooltip("Only submit these camera-visible layers for HDR emission. Include layers whose materials or property blocks can start glowing at runtime.")]
+        public LayerMaskParameter emissionLayers = new LayerMaskParameter(-1);
         public ColorParameter tint = new ColorParameter(Color.white, false, false, true);
         [Tooltip("Divide the reference height by this value to set the glow buffer height. Larger values give a wider, softer glow.")]
         public ClampedIntParameter downsample = new ClampedIntParameter(4, 2, 8);

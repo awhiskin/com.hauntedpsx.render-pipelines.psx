@@ -95,6 +95,11 @@ namespace HauntedPSX.RenderPipelines.PSX.Editor
 
         bool m_AdvancedFoldout;
 
+        public override void ValidateMaterial(Material material)
+        {
+            PSXMaterialUtils.MigrateTextureFilter(material);
+        }
+
         public abstract void MaterialChanged(Material material);
 
         public virtual void FindProperties(MaterialProperty[] properties)

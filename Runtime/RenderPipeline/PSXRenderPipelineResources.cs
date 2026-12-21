@@ -26,8 +26,9 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
 
             [Reload("Runtime/PostProcessing/Shaders/PSXColorGrading.shader")]
             public Shader gradingPS;
-            [Reload("Runtime/PostProcessing/Shaders/Compression.compute")]
-            public ComputeShader compressionCS;
+
+            [Reload("Runtime/Material/PSXDecal/PSXDecal.shader")]
+            public Shader decalPS;
 
             [Reload("Runtime/Material/PSXTerrain/PSXTerrainDetail.shader")]
             public Shader terrainDetailLitPS;

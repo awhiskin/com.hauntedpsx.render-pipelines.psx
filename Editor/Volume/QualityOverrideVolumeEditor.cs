@@ -24,7 +24,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Editor
 
         public override void OnInspectorGUI()
         {
-            PropertyField(m_IsPSXQualityEnabled, EditorGUIUtility.TrTextContent("Is PSX Quality Enabled", "Controls whether or not the PSX simulation is rendering."));
+            PropertyField(m_IsPSXQualityEnabled, EditorGUIUtility.TrTextContent("Enable PS2 Rendering", "Enables the raster resolution, subpixel snapping, draw distance and frame limit. Also allows distortion, bloom, colour grading and PS2 Output when configured. Camera texture filtering is independent."));
         }
     }
 }

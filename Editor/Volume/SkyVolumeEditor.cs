@@ -78,7 +78,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Editor
             // TODO: Currently, TextureFilterMode is only supported on TiledLayers.
             if (m_SkyMode.value.intValue == (int)SkyVolume.SkyMode.TiledLayers)
             {
-                PropertyField(m_TextureFilterMode, EditorGUIUtility.TrTextContent("Texture Filter Mode", "Controls how the Sky textures are filtered.\nTextureFilterMode.TextureImportSettings is the standard unity behavior. Textures will be filtered using the texture's import settings.\nTextureFilterMode.Point will force PSX era nearest neighbor point sampling, regardless of texture import settings.\nTextureFilterMode.PointMipmaps is the same as TextureFilterMode.Point but supports supports point sampled lods via the texture's mipmap chain.\nTextureFilterMode.N64 will force N64 era 3-point barycentric texture filtering.\nTextureFilterMode.N64MipMaps is the same as TextureFilterMode.N64 but supports N64 sampled lods via the texture's mipmap chain."));
+                PropertyField(m_TextureFilterMode, EditorGUIUtility.TrTextContent("Texture Filter Mode", "Use the texture import settings, force nearest-neighbour sampling or use nearest-neighbour sampling with mipmaps."));
             }
 
             if (m_SkyMode.value.intValue == (int)SkyVolume.SkyMode.Skybox)

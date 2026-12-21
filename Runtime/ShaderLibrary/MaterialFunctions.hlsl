@@ -79,7 +79,7 @@ float4 ApplyRasterPrecision(float3 positionWS, float3 positionVS, float4 positio
         }
 
         if (!EvaluateDrawDistanceIsVisible(positionWS, _WorldSpaceCameraPos, positionVS, _DrawDistanceFalloffMode, drawDistance.x, drawDistance.y))
-            return 0.0f;
+            positionCS = 0.0f;
 
         // The PS2 GS uses four fractional bits for screen-space X and Y.
         // The viewport centre is already on the grid, so snap relative to it.
@@ -576,7 +576,7 @@ float4 ApplyFogToColorWithHardwareAdditiveBlend(float4 fog, float4 color)
 
 void ComputeLODAndTexelSizeMaybeCallDDX(out float4 texelSizeLod, out float lod, float2 uv, float4 texelSize)
 {
-#if defined(_TEXTURE_FILTER_MODE_N64_MIPMAPS) || defined(_TEXTURE_FILTER_MODE_POINT_MIPMAPS) || (defined(_TEXTURE_FILTER_MODE_TEXTURE_IMPORT_SETTINGS) && defined(_LOD_REQUIRES_ADJUSTMENT))
+#if defined(_TEXTURE_FILTER_MODE_POINT_MIPMAPS) || (defined(_TEXTURE_FILTER_MODE_TEXTURE_IMPORT_SETTINGS) && defined(_LOD_REQUIRES_ADJUSTMENT))
     ComputeLODAndTexelSizeFromEvaluateDDXDDY(texelSizeLod, lod, uv, texelSize);
 #else // defined(_TEXTURE_FILTER_MODE_TEXTURE_IMPORT_SETTINGS)
     // No modifications.
@@ -607,6 +607,7 @@ void LimitAnisotropy(inout float2 dx, inout float2 dy, float limit)
 
 float4 SampleTextureWithFilterMode(TEXTURE2D_PARAM(tex, samp), float2 uv, float4 texelSizeLod, float lod)
 {
+    float4 sampled;
     if (_PSXMaterialFilterOverride > 1)
     {
         // Metal can give different inline anisotropy settings the same effective limit.
@@ -616,22 +617,23 @@ float4 SampleTextureWithFilterMode(TEXTURE2D_PARAM(tex, samp), float2 uv, float4
         float2 dy = ddy(uv) * size;
         LimitAnisotropy(dx, dy, _PSXMaterialFilterOverride);
         float2 scale = exp2(_PSXMaterialMipBias) / size;
-        return SAMPLE_TEXTURE2D_GRAD(tex, s_linear_repeat_aniso16_sampler, uv, dx * scale, dy * scale);
+        sampled = SAMPLE_TEXTURE2D_GRAD(tex, s_linear_repeat_aniso16_sampler, uv, dx * scale, dy * scale);
     }
-    if (_PSXMaterialFilterOverride > 0)
-        return SAMPLE_TEXTURE2D_BIAS(tex, s_linear_repeat_sampler, uv, _PSXMaterialMipBias);
-    if (_PSXMaterialFilterOverride < 0)
-        return SAMPLE_TEXTURE2D_LOD(tex, s_point_repeat_sampler, uv, 0.0f);
-
+    else if (_PSXMaterialFilterOverride > 0)
+        sampled = SAMPLE_TEXTURE2D_BIAS(tex, s_linear_repeat_sampler, uv, _PSXMaterialMipBias);
+    else if (_PSXMaterialFilterOverride < 0)
+        sampled = SAMPLE_TEXTURE2D_LOD(tex, s_point_repeat_sampler, uv, 0.0f);
+    else
+    {
 #if defined(_TEXTURE_FILTER_MODE_POINT) || defined(_TEXTURE_FILTER_MODE_POINT_MIPMAPS)
-    return SampleTextureWithFilterModePoint(TEXTURE2D_ARGS(tex, samp), uv, texelSizeLod, lod);
-#elif defined(_TEXTURE_FILTER_MODE_N64) || defined(_TEXTURE_FILTER_MODE_N64_MIPMAPS)
-    return SampleTextureWithFilterModeN64(TEXTURE2D_ARGS(tex, samp), uv, texelSizeLod, lod);
+        sampled = SampleTextureWithFilterModePoint(TEXTURE2D_ARGS(tex, samp), uv, texelSizeLod, lod);
 #elif defined(_TEXTURE_FILTER_MODE_TEXTURE_IMPORT_SETTINGS) && defined(_LOD_REQUIRES_ADJUSTMENT)
-    return SAMPLE_TEXTURE2D_LOD(tex, samp, uv, lod);
+        sampled = SAMPLE_TEXTURE2D_LOD(tex, samp, uv, lod);
 #else // defined(_TEXTURE_FILTER_MODE_TEXTURE_IMPORT_SETTINGS)
-    return SAMPLE_TEXTURE2D(tex, samp, uv);
+        sampled = SAMPLE_TEXTURE2D(tex, samp, uv);
 #endif
+    }
+    return sampled;
 }
 
 
@@ -721,7 +723,7 @@ float2 ApplyUVAnimationPixelMaybeCallDDX(inout float4 texelSizeLod, inout float 
             // In order to cleanly support non square and non power of two flipbook widths and height (i.e: 3x1 flipbooks)
             // we need to recompute the lod and texelSizeLod values, taking into account our flipbook width and height.
             {
-#if defined(_TEXTURE_FILTER_MODE_N64_MIPMAPS) || defined(_TEXTURE_FILTER_MODE_POINT_MIPMAPS)
+#if defined(_TEXTURE_FILTER_MODE_POINT_MIPMAPS)
 
                 // WARNING: Because we are calling ddx(), we need to ensure we do not discard any fragments via clip() before this function call.
                 // Otherwise, the result of ddx() will be undefined.

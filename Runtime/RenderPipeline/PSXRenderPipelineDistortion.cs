@@ -44,8 +44,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                 return;
 
             cmd.SetGlobalTexture(DistortionDepth, Texture2D.blackTexture);
-            cmd.SetRenderTarget(color.rt, depth.rt);
-            SetViewport(cmd, color);
+            BindRasterTarget(cmd, color, depth);
             cmd.ReleaseTemporaryRT(DistortionSource);
             context.ExecuteCommandBuffer(cmd);
             CommandBufferPool.Release(cmd);

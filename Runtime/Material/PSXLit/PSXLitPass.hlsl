@@ -35,31 +35,30 @@ float SampleWorldDetail(float2 uv, float2 dx, float2 dy)
 
 float DiffuseDetailMultiplier(float2 meshUV, float3 positionWS, float3 normalWS, float3 dx, float3 dy)
 {
-    UNITY_BRANCH if (!DiffuseDetailEnabled())
-        return 1.0;
-
+    float multiplier = 1.0;
     float start = max(0.0, _DetailFadeStart);
     float endDistance = max(start + 0.001, _DetailFadeEnd);
     float3 delta = positionWS - _WorldSpaceCameraPos;
     float distanceSq = dot(delta, delta);
-    UNITY_BRANCH if (distanceSq >= endDistance * endDistance)
-        return 1.0;
-
-    float grey;
-    UNITY_BRANCH if (_DetailMapping > 1.5)
+    UNITY_BRANCH if (DiffuseDetailEnabled() && distanceSq < endDistance * endDistance)
     {
-        float3 weights = normalWS * normalWS;
-        weights *= weights;
-        weights /= max(dot(weights, float3(1, 1, 1)), 1e-5);
-        grey = dot(weights, float3(SampleWorldDetail(positionWS.zy, dx.zy, dy.zy),
-                                   SampleWorldDetail(positionWS.xz, dx.xz, dy.xz),
-                                   SampleWorldDetail(positionWS.xy, dx.xy, dy.xy)));
-    }
-    else
-        grey = SAMPLE_TEXTURE2D_GRAD(_DetailTex, sampler_DetailTex, meshUV, dx.xy, dy.xy).r;
+        float grey;
+        UNITY_BRANCH if (_DetailMapping > 1.5)
+        {
+            float3 weights = normalWS * normalWS;
+            weights *= weights;
+            weights /= max(dot(weights, float3(1, 1, 1)), 1e-5);
+            grey = dot(weights, float3(SampleWorldDetail(positionWS.zy, dx.zy, dy.zy),
+                                       SampleWorldDetail(positionWS.xz, dx.xz, dy.xz),
+                                       SampleWorldDetail(positionWS.xy, dx.xy, dy.xy)));
+        }
+        else
+            grey = SAMPLE_TEXTURE2D_GRAD(_DetailTex, sampler_DetailTex, meshUV, dx.xy, dy.xy).r;
 
-    float fade = smoothstep(start, endDistance, sqrt(distanceSq));
-    return 1.0 + (2.0 * grey - 1.0) * saturate(_DetailContrast) * (1.0 - fade);
+        float fade = smoothstep(start, endDistance, sqrt(distanceSq));
+        multiplier = 1.0 + (2.0 * grey - 1.0) * saturate(_DetailContrast) * (1.0 - fade);
+    }
+    return multiplier;
 }
 
 // Simply rely on dead code removal to strip unused attributes and varyings from shaders.
@@ -137,6 +136,21 @@ Varyings LitPassVertex(Attributes v)
     return o;
 }
 
+int _PSXOverlayCamera;
+
+// Depth-only cameras composite a premultiplied layer. Source alpha controls
+// the brightness of an additive sprite but does not cover the world behind it.
+float4 OverlayColor(float4 color)
+{
+    if (!_PSXOverlayCamera) return color;
+    if (_SrcBlend == 1 && _DstBlend == 0) color.a = 1; // opaque, including cutouts
+    if (_SrcBlend == 5) color.rgb *= saturate(color.a); // SrcAlpha
+    if (_DstBlend == 1) color.a = 0; // additive
+    // Destination-dependent operations cannot be represented by a separate colour layer.
+    if (_BlendOp != 0 || _SrcBlend == 2) return 0;
+    return color;
+}
+
 half4 LitPassFragment(Varyings i, FRONT_FACE_TYPE cullFace : FRONT_FACE_SEMANTIC) : SV_Target
 {
     UNITY_SETUP_INSTANCE_ID(i);
@@ -210,10 +224,12 @@ half4 LitPassFragment(Varyings i, FRONT_FACE_TYPE cullFace : FRONT_FACE_SEMANTIC
 
     if (!_IsPSXQualityEnabled)
     {
-        // TODO: Handle premultiply alpha case here?
         if (_PSXDecalPass == PSX_DECAL_RECEIVE)
             color.rgb = LinearToSRGB(ApplyDecals(SRGBToLinear(color.rgb), positionSS));
-        return color;
+#if defined(_ALPHAPREMULTIPLY_ON)
+        if (_PSXOverlayCamera) color.rgb *= color.a;
+#endif
+        return OverlayColor(color);
     }
 
     // Rather than paying the cost of interpolating our 6 floats for precision color per vertex, we simply recompute them per pixel here.
@@ -378,7 +394,7 @@ half4 LitPassFragment(Varyings i, FRONT_FACE_TYPE cullFace : FRONT_FACE_SEMANTIC
 #endif
 
     color.rgb *= visibility;
-    return (half4)color;
+    return (half4)OverlayColor(color);
 #endif // PSX_EMISSION_PASS
 }
 

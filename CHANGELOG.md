@@ -4,12 +4,18 @@
 
 ### Breaking changes and migration
 
+- Framebuffer compression has been retired. Remove old CompressionVolume overrides. Their script GUID remains loadable but the component has no effect. Remove references to compressionCS and IsComputeShaderSupportedPlatform from custom integrations.
+- N64 three-point filtering now falls back to texture import settings. Check texture filtering and mipmaps, then re-save affected materials and sky or grass profiles. Remove the two retired filter keywords from custom shaders and replace calls to SampleTextureWithFilterModeN64. The compression shader's unused colour conversion helpers were also retired.
+- The optional blue-noise set, white noise, skull pattern and two sample sky tiles are no longer shipped. Copy any of these textures used by external projects into the project with their metadata before upgrading.
+
 - The fork now targets Unity 6.4 (6000.4) with Render Pipelines Core 17.4.0. The Unity version notes in the upstream history apply to the original pipeline.
 - PSXLit, terrain and grass now snap screen positions to a 1/16-pixel grid. Affine texture warping, geometry pushback and geometry precision overrides have been removed. Update custom shaders that use the old helpers to use `ApplyRasterPrecision` and perspective-correct interpolation.
 - The final blit replaces CRT simulation. Remove obsolete CRT overrides from volume profiles. Aspect fitting and vertical orientation are preserved.
 - Cameras render at native resolution by default. To keep a low-resolution look, override the raster dimensions in CameraVolume and select a non-native aspect mode.
 
 ### Added
+
+- **HauntedPS1 → Create PS2 Volume Profile** creates a new profile with 640 × 448 anamorphic rendering, bilinear mipmaps, seven-bit RGB precision and moderate dithering. Existing profiles keep their settings. **Enable PS2 Rendering** is the new inspector label for the same quality override.
 
 - CameraVolume supports anamorphic output and camera-wide texture filtering. Leave Bilinear Mipmaps unchecked to keep material settings. Forcing it on defaults to 8× anisotropy and a +0.5 mip bias.
 - The Vertex Light Baker supports vertex colours, per-renderer UV2 lightmaps, terrain lighting and probes for moving objects. Inspector bakes run asynchronously. See the [static lighting guide](README.md#static-lighting-in-unity-6) for setup and asset handling.

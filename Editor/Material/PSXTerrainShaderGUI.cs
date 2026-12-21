@@ -118,6 +118,11 @@ namespace HauntedPSX.RenderPipelines.PSX.Editor
         }
 
         // material changed check
+        public override void ValidateMaterial(Material material)
+        {
+            PSXMaterialUtils.MigrateTextureFilter(material);
+        }
+
         public void MaterialChanged(Material material)
         {
             if (material == null) { throw new ArgumentNullException("material"); }

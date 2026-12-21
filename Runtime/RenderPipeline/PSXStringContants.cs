@@ -32,7 +32,6 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
         public static readonly string s_PreUIOverlayParametersStr = "Push Pre UI Overlay Parameters";
         public static readonly string s_PushPrecisionParametersStr = "Push Precision Parameters";
         public static readonly string s_PushFogParametersStr = "Push Fog Parameters";
-        public static readonly string s_PushCompressionParametersStr = "Push Compression Parameters";
         public static readonly string s_DrawAccumulationMotionBlurPreUIOverlayStr = "Accumulation Motion Blur Pre UI Overlay";
         public static readonly string s_DrawAccumulationMotionBlurPostUIOverlayStr = "Accumulation Motion Blur Post UI Overlay";
         public static readonly string s_DrawAccumulationMotionBlurFinalBlitStr = "Accumulation Motion Blur Final Blit";
@@ -50,7 +49,6 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
         public static ProfilingSampler s_PreUIOverlayParameters = new ProfilingSampler(s_PreUIOverlayParametersStr);
         public static ProfilingSampler s_PushPrecisionParameters = new ProfilingSampler(s_PushPrecisionParametersStr);
         public static ProfilingSampler s_PushFogParameters = new ProfilingSampler(s_PushFogParametersStr);
-        public static ProfilingSampler s_PushCompressionParameters = new ProfilingSampler(s_PushCompressionParametersStr);
         public static ProfilingSampler s_DrawAccumulationMotionBlurPreUIOverlay = new ProfilingSampler(s_DrawAccumulationMotionBlurPreUIOverlayStr);
         public static ProfilingSampler s_DrawAccumulationMotionBlurPostUIOverlay = new ProfilingSampler(s_DrawAccumulationMotionBlurPostUIOverlayStr);
         public static ProfilingSampler s_DrawAccumulationMotionBlurFinalBlit = new ProfilingSampler(s_DrawAccumulationMotionBlurFinalBlitStr);
@@ -85,42 +83,15 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
         public static readonly string s_TEXTURE_FILTER_MODE_TEXTURE_IMPORT_SETTINGS = "_TEXTURE_FILTER_MODE_TEXTURE_IMPORT_SETTINGS";
         public static readonly string s_TEXTURE_FILTER_MODE_POINT = "_TEXTURE_FILTER_MODE_POINT";
         public static readonly string s_TEXTURE_FILTER_MODE_POINT_MIPMAPS = "_TEXTURE_FILTER_MODE_POINT_MIPMAPS";
-        public static readonly string s_TEXTURE_FILTER_MODE_N64 = "_TEXTURE_FILTER_MODE_N64";
-        public static readonly string s_TEXTURE_FILTER_MODE_N64_MIPMAPS = "_TEXTURE_FILTER_MODE_N64_MIPMAPS";
         public static readonly string s_TERRAIN_GRASS_TEXTURE_FILTER_MODE_TEXTURE_IMPORT_SETTINGS = "_TERRAIN_GRASS_TEXTURE_FILTER_MODE_TEXTURE_IMPORT_SETTINGS";
         public static readonly string s_TERRAIN_GRASS_TEXTURE_FILTER_MODE_POINT = "_TERRAIN_GRASS_TEXTURE_FILTER_MODE_POINT";
         public static readonly string s_TERRAIN_GRASS_TEXTURE_FILTER_MODE_POINT_MIPMAPS = "_TERRAIN_GRASS_TEXTURE_FILTER_MODE_POINT_MIPMAPS";
-        public static readonly string s_TERRAIN_GRASS_TEXTURE_FILTER_MODE_N64 = "_TERRAIN_GRASS_TEXTURE_FILTER_MODE_N64";
-        public static readonly string s_TERRAIN_GRASS_TEXTURE_FILTER_MODE_N64_MIPMAPS = "_TERRAIN_GRASS_TEXTURE_FILTER_MODE_N64_MIPMAPS";
         public static readonly string s_FOG_COLOR_LUT_MODE_DISABLED = "_FOG_COLOR_LUT_MODE_DISABLED";
         public static readonly string s_FOG_COLOR_LUT_MODE_TEXTURE2D_DISTANCE_AND_HEIGHT = "_FOG_COLOR_LUT_MODE_TEXTURE2D_DISTANCE_AND_HEIGHT";
         public static readonly string s_FOG_COLOR_LUT_MODE_TEXTURECUBE = "_FOG_COLOR_LUT_MODE_TEXTURECUBE";
         public static readonly string k_LIGHTMAP_SHADOW_MASK = "LIGHTMAP_SHADOW_MASK";
     }
 
-    internal static class PSXComputeKernels
-    {
-        // WARNING: this kernel name LUT calculation needs to stay in sync the kernel declarations in compression.compute,
-        // We need to manually compute and bookkeep kernel indices this way because 2019.3 does not support multi-compile keywords in compute shaders.
-        public static readonly string[] s_COMPRESSION =
-        {
-            "CSMain0",
-            "CSMain1",
-            "CSMain2",
-            "CSMain3",
-            "CSMain4",
-            "CSMain5",
-            "CSMain6",
-            "CSMain7",
-            "CSMain8",
-            "CSMain9",
-            "CSMain10",
-            "CSMain11"
-        };
-    }
-
-    // Pre-hashed shader ids to avoid runtime hashing cost, runtime string manipulation, and to ensure we do not have naming conflicts across
-    // all global shader uniforms.
     internal static class PSXShaderIDs
     {
         public static readonly int _ScreenSize = Shader.PropertyToID("_ScreenSize");
@@ -193,11 +164,6 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
         public static readonly int _AdditionalLightsSpotDir = Shader.PropertyToID("_AdditionalLightsSpotDir");
         public static readonly int _AdditionalLightOcclusionProbeChannel = Shader.PropertyToID("_AdditionalLightOcclusionProbeChannel");
         public static readonly int _AdditionalLightsCount = Shader.PropertyToID("_AdditionalLightsCount");
-        public static readonly int _CompressionAccuracyThresholdAndInverse = Shader.PropertyToID("_CompressionAccuracyThresholdAndInverse");
-        public static readonly int _CompressionSource = Shader.PropertyToID("_CompressionSource");
-        public static readonly int _CompressionSourceIndicesMinMax = Shader.PropertyToID("_CompressionSourceIndicesMinMax");
-        public static readonly int _CompressionWeight = Shader.PropertyToID("_CompressionWeight");
-        public static readonly int _CompressionChromaQuantizationScaleAndInverse = Shader.PropertyToID("_CompressionChromaQuantizationScaleAndInverse");
         public static readonly int _SkyColor = Shader.PropertyToID("_SkyColor");
         public static readonly int _SkyboxTextureCube = Shader.PropertyToID("_SkyboxTextureCube");
         public static readonly int _SkyPixelCoordToWorldSpaceViewDirectionMatrix = Shader.PropertyToID("_SkyPixelCoordToWorldSpaceViewDirectionMatrix");

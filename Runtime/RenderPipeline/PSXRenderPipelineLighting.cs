@@ -49,6 +49,13 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
             Lightmapping.ResetDelegate();
         }
 
+        // Must match MAX_VISIBLE_LIGHTS in ShaderVariables.hlsl, including mobile Metal/Vulkan.
+        internal static int VisibleLightCapacity(GraphicsDeviceType api, bool mobile)
+        {
+            return mobile || api == GraphicsDeviceType.OpenGLCore || api == GraphicsDeviceType.OpenGLES3
+                ? 32 : 256;
+        }
+
         void PushDynamicLightingParameters(Camera camera, CommandBuffer cmd, ref CullingResults cullingResults)
         {
             using (new ProfilingScope(cmd, PSXProfilingSamplers.s_PushDynamicLightingParameters))
@@ -70,12 +77,15 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                 if (!lightingIsEnabled) { return; }
                 if (volumeSettings.dynamicLightingMultiplier.value == 0.0f) { return; }
 
-                int dynamicLightsMaxCount = volumeSettings.dynamicLightsMaxCount.value;
+                int capacity = VisibleLightCapacity(SystemInfo.graphicsDeviceType,
+                    Application.isMobilePlatform || GraphicsSettings.HasShaderDefine(BuiltinShaderDefine.SHADER_API_MOBILE));
+                int dynamicLightsMaxCount = Mathf.Min(volumeSettings.dynamicLightsMaxCount.value, capacity);
                 int dynamicLightsMaxPerObjectCount = volumeSettings.dynamicLightsMaxPerObjectCount.value;
 
                 if (dynamicLightsMaxCount == 0) { return; }
 
-                EnsureAdditionalLightData(dynamicLightsMaxCount);
+                // Keep the upload size fixed even when different cameras request different budgets.
+                EnsureAdditionalLightData(capacity);
 
                 int additionalLightsCount = SetupPerObjectLightIndices(camera, ref cullingResults, dynamicLightsMaxCount);
                 if (additionalLightsCount == 0)
@@ -121,7 +131,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
 
         bool IsLightLayerVisible(int lightLayer, int cullingMask)
         {
-            return ((1 << lightLayer) & cullingMask) > 0;
+            return ((1 << lightLayer) & cullingMask) != 0;
         }
 
         void EnsureAdditionalLightData(int capacity)

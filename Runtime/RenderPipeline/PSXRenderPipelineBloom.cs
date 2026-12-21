@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Experimental.Rendering;
@@ -65,9 +66,13 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
         static readonly int EmissionBuffer = Shader.PropertyToID("_PSXEmissionBuffer");
         static readonly int EmissionStrength = Shader.PropertyToID("_PSXEmissionStrength");
 
-        void DrawEmissionBloom(ScriptableRenderContext context, Camera camera, CullingResults culling,
-            CommandBuffer cmd, RTHandle color, RTHandle depth, int width, int height)
+        readonly List<RendererList> emissionLists = new List<RendererList>(2);
+
+        void PrepareEmissionBloom(ScriptableRenderContext context, Camera camera, CullingResults culling,
+            RTHandle depth, bool qualityEnabled)
         {
+            emissionLists.Clear();
+            if (!qualityEnabled) return;
             var settings = VolumeManager.instance.stack.GetComponent<PSXBloomVolume>();
             const GraphicsFormat format = GraphicsFormat.R16G16B16A16_SFloat;
             if (!bloomMaterial || !settings || !settings.isEnabled.value || settings.emissionStrength.value <= 0f ||
@@ -75,6 +80,33 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                 !SystemInfo.IsFormatSupported(format, GraphicsFormatUsage.Linear))
                 return;
 
+            // Renderer lists cannot inspect material property blocks. Exclude non-emitting layers
+            // before submission, retaining live material and per-renderer animation on candidates.
+            int layers = camera.cullingMask & settings.emissionLayers.value;
+            if (layers == 0) return;
+            var list = new RendererListDesc(EmissionPass, culling, camera)
+            {
+                layerMask = layers,
+                sortingCriteria = SortingCriteria.OptimizeStateChanges,
+                renderQueueRange = PSXRenderQueue.k_RenderQueue_MainAllOpaque
+            };
+            emissionLists.Add(context.CreateRendererList(list));
+            list.renderQueueRange = PSXRenderQueue.k_RenderQueue_MainTransparent;
+            emissionLists.Add(context.CreateRendererList(list));
+            context.PrepareRendererListsAsync(emissionLists);
+        }
+
+        void DrawEmissionBloom(ScriptableRenderContext context, Camera camera,
+            CommandBuffer cmd, RTHandle color, RTHandle depth, int width, int height)
+        {
+            if (emissionLists.Count == 0) return;
+            // Start preparation before drawing the world. Never discard a list still being prepared.
+            bool opaque = context.QueryRendererListStatus(emissionLists[0]) != RendererListStatus.kRendererListEmpty;
+            bool transparent = context.QueryRendererListStatus(emissionLists[1]) != RendererListStatus.kRendererListEmpty;
+            if (!opaque && !transparent) return;
+
+            var settings = VolumeManager.instance.stack.GetComponent<PSXBloomVolume>();
+            const GraphicsFormat format = GraphicsFormat.R16G16B16A16_SFloat;
             // Match the depth attachment for occlusion. The camera colour stays LDR.
             cmd.BeginSample("PSX Emission Bloom");
             var desc = new RenderTextureDescriptor(color.rt.width, color.rt.height, format, 0);
@@ -82,17 +114,8 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
             cmd.SetRenderTarget(EmissionBuffer, depth.rt);
             cmd.ClearRenderTarget(false, true, Color.clear);
             SetViewport(cmd, color);
-            var list = new RendererListDesc(EmissionPass, culling, camera)
-            {
-                layerMask = camera.cullingMask,
-                sortingCriteria = SortingCriteria.OptimizeStateChanges,
-                renderQueueRange = new RenderQueueRange
-                {
-                    lowerBound = PSXRenderQueue.k_RenderQueue_MainAllOpaque.lowerBound,
-                    upperBound = PSXRenderQueue.k_RenderQueue_MainTransparent.upperBound
-                }
-            };
-            cmd.DrawRendererList(context.CreateRendererList(list));
+            if (opaque) cmd.DrawRendererList(emissionLists[0]);
+            if (transparent) cmd.DrawRendererList(emissionLists[1]);
 
             ConfigureBloomGrid(cmd, settings, camera.aspect, width, height, out int w, out int h);
             desc.width = w;
@@ -180,8 +203,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
 
         void CompositeBloom(CommandBuffer cmd, RTHandle color, RTHandle depth, int source, int pass)
         {
-            cmd.SetRenderTarget(color.rt, depth.rt);
-            SetViewport(cmd, color);
+            BindRasterTarget(cmd, color, depth);
             cmd.SetGlobalTexture(BloomSource, source);
             cmd.DrawMesh(fullscreenMesh, Matrix4x4.identity, bloomMaterial, 0, pass);
         }

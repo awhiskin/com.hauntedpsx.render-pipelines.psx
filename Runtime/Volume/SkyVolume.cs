@@ -30,9 +30,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
         {
             TextureImportSettings = 0,
             Point,
-            PointMipmaps,
-            N64,
-            N64Mipmaps
+            PointMipmaps
         };
 
         [Serializable]
@@ -45,6 +43,14 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
         public SkyModeParameter skyMode = new SkyModeParameter(SkyMode.FogColor);
         public ClampedFloatParameter framebufferDitherWeight = new ClampedFloatParameter(1.0f, 0.0f, 1.0f);
         public Vector3Parameter skyRotation = new Vector3Parameter(Vector3.zero);
+        protected override void OnEnable()
+        {
+            base.OnEnable();
+            // Legacy serialized values 3 and 4 used three-point filtering.
+            if ((uint)textureFilterMode.value > (uint)TextureFilterMode.PointMipmaps)
+                textureFilterMode.value = TextureFilterMode.TextureImportSettings;
+        }
+
         public TextureFilterModeParameter textureFilterMode = new TextureFilterModeParameter(TextureFilterMode.TextureImportSettings);
         
         public TextureParameter skyboxTexture = new TextureParameter(null);

@@ -1,6 +1,12 @@
 Shader "Hidden/HauntedPS1/FinalBlit"
 {
+    Properties
+    {
+        [HideInInspector] _OutputDstBlend("Destination blend", Float) = 0
+    }
+
     HLSLINCLUDE
+    int _PSXOverlayCamera;
 
     #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Common.hlsl"
     #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Macros.hlsl"
@@ -56,7 +62,7 @@ Shader "Hidden/HauntedPS1/FinalBlit"
 
         return ComputeRasterizationRTUVIsInBounds(positionFramebufferNDC)
             ? SAMPLE_TEXTURE2D_LOD(_FrameBufferTexture, s_point_clamp_sampler, positionFramebufferNDC, 0)
-            : float4(0.0, 0.0, 0.0, 1.0);
+            : float4(0.0, 0.0, 0.0, 1.0 - _PSXOverlayCamera);
     }
 
     float4 _PS2Output; // host smoothing, PMODE.ALP / 255, softness, bleed
@@ -78,8 +84,9 @@ Shader "Hidden/HauntedPS1/FinalBlit"
         // DISPLAY2. Outside RC2 the GS selects BGCOLOR (black here).
         if (_PS2Output.y < 1.0)
         {
-            float3 rc2 = row + 1 < _ScreenSizeRasterization.y ? ReadCircuit(x, row + 1).rgb : 0;
-            rc1.rgb = lerp(rc2, rc1.rgb, _PS2Output.y);
+            float4 rc2 = row + 1 < _ScreenSizeRasterization.y ? ReadCircuit(x, row + 1) : 0;
+            rc1.rgb = lerp(rc2.rgb, rc1.rgb, _PS2Output.y);
+            if (_PSXOverlayCamera) rc1.a = lerp(rc2.a, rc1.a, _PS2Output.y);
         }
         return rc1;
     }
@@ -87,32 +94,35 @@ Shader "Hidden/HauntedPS1/FinalBlit"
     float4 PresentField(float x, float scanLine)
     {
         float last = _ScreenSizeRasterization.y - 1;
+        float4 color;
         if (_PS2Field.x < 0)
         {
             scanLine = clamp(scanLine, 0, last);
             float row = floor(scanLine);
-            float4 color = MergeCircuits(x, row);
+            color = MergeCircuits(x, row);
             if (_PS2Output.x > 0)
                 color = lerp(color, MergeCircuits(x, min(row + 1, last)), frac(scanLine));
-            return color;
         }
-
-        // GS manual §5, Interlace Read. FIELD skips rows, FRAME consumes
-        // every row of a field-sized buffer. Bob only after merging each pair.
-        bool frame = _PS2Field.y > 0;
-        float first = frame ? 0 : min(_PS2Field.x, last);
-        float stride = frame ? 1 : 2;
-        float end = floor((last - first) / stride);
-        float index = clamp((scanLine - _PS2Field.x) * 0.5, 0, end);
-        float row = first + stride * floor(index);
-        return lerp(MergeCircuits(x, row), MergeCircuits(x, min(row + stride, last)), frac(index));
+        else
+        {
+            // GS manual §5, Interlace Read. FIELD skips rows, FRAME consumes
+            // every row of a field-sized buffer. Bob only after merging each pair.
+            bool frame = _PS2Field.y > 0;
+            float first = frame ? 0 : min(_PS2Field.x, last);
+            float stride = frame ? 1 : 2;
+            float end = floor((last - first) / stride);
+            float index = clamp((scanLine - _PS2Field.x) * 0.5, 0, end);
+            float row = first + stride * floor(index);
+            color = lerp(MergeCircuits(x, row), MergeCircuits(x, min(row + stride, last)), frac(index));
+        }
+        return color;
     }
 
     float4 FragmentPS2(Varyings input) : SV_Target0
     {
         UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
         if (!ComputeRasterizationRTUVIsInBounds(input.uvFramebuffer))
-            return float4(0, 0, 0, 1);
+            return float4(0, 0, 0, 1 - _PSXOverlayCamera);
 
         float2 uv = input.uvFramebuffer;
         if (ShouldFlipY())
@@ -131,10 +141,12 @@ Shader "Hidden/HauntedPS1/FinalBlit"
         // Optional display effects, separate from GS scanout.
         if (_PS2Output.z + _PS2Output.w > 0)
         {
-            float3 delta = 0.5 * (PresentField(pixel.x - 1, scanLine).rgb
-                                 + PresentField(pixel.x + 1, scanLine).rgb) - color.rgb;
-            float luma = dot(delta, float3(0.299, 0.587, 0.114));
-            color.rgb = saturate(color.rgb + 0.5 * _PS2Output.z * delta + _PS2Output.w * (delta - luma));
+            float4 delta = 0.5 * (PresentField(pixel.x - 1, scanLine)
+                                 + PresentField(pixel.x + 1, scanLine)) - color;
+            float luma = dot(delta.rgb, float3(0.299, 0.587, 0.114));
+            color.rgb = saturate(color.rgb + 0.5 * _PS2Output.z * delta.rgb + _PS2Output.w * (delta.rgb - luma));
+            // Keep premultiplied coverage aligned with the horizontal colour filter.
+            if (_PSXOverlayCamera) color.a += 0.5 * _PS2Output.z * delta.a;
         }
         return color;
     }
@@ -147,6 +159,7 @@ Shader "Hidden/HauntedPS1/FinalBlit"
         Pass
         {
             Cull Off ZWrite Off ZTest Always
+            Blend One [_OutputDstBlend]
 
             HLSLPROGRAM
             // Required to compile gles 2.0 with standard srp library
@@ -164,6 +177,7 @@ Shader "Hidden/HauntedPS1/FinalBlit"
         {
             Name "PS2 Output"
             Cull Off ZWrite Off ZTest Always
+            Blend One [_OutputDstBlend]
 
             HLSLPROGRAM
             #pragma prefer_hlslcc gles

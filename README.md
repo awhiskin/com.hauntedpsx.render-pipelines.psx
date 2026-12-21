@@ -1,8 +1,8 @@
 # HauntedPS1 Render Pipeline (HPSXRP)
 
-A Unity Scriptable Render Pipeline for PlayStation and Nintendo 64–style graphics. This fork of [the original HPSXRP](https://github.com/pastasfuture/com.hauntedpsx.render-pipelines.psx) adds PS2-style subpixel precision, static vertex and UV2 lighting, projected decals, camera-wide texture filtering, HDR emission, bloom and colour grading.
+A Unity Scriptable Render Pipeline for PS2-style graphics. This fork of [the original HPSXRP](https://github.com/pastasfuture/com.hauntedpsx.render-pipelines.psx) adds PS2-style subpixel precision, static vertex and UV2 lighting, projected decals, camera-wide texture filtering, HDR emission, bloom and colour grading.
 
-**Native resolution is the default in this fork.** You can keep low-resolution textures sharp at full display resolution or lower the camera’s render resolution independently.
+**Create PS2 Volume Profile** starts at 640 × 448 with bilinear mipmaps. Cameras without raster overrides still render at native resolution.
 
 ## Install in Unity
 
@@ -17,9 +17,17 @@ This fork is developed with Unity 6.4 (6000.4.7f1). Earlier Unity versions suppo
 2. Choose **HauntedPS1 → Create HauntedPS1 Render Pipeline Asset** and save the asset in your project.
 3. Assign the asset under **Project Settings → Graphics**. Check **Project Settings → Quality** for a pipeline override on the active quality level.
 4. Create a material using **PSX/PSXLit** and assign it to a mesh.
-5. Add a global **Volume** with a new profile. Choose **Add Override → HauntedPS1 → CameraVolume**. Include the volume’s layer in the camera’s culling mask.
+5. Choose **HauntedPS1 → Create PS2 Volume Profile**. Assign the saved profile to a global **Volume** and include its layer in the camera’s culling mask.
 
 For a reproducible install, replace `master` in the URL with a commit hash.
+
+## PS2 starting profile
+
+The new profile enables **QualityOverrideVolume → Enable PS2 Rendering**. It uses a 640 × 448 anamorphic raster, preserving the display aspect ratio. The raster is capped at the viewport dimensions. Bilinear mipmaps use 8× anisotropy and +0.5 mip bias. PrecisionVolume uses seven bits per RGB channel, equal channel precision, 0.62 framebuffer dither and a draw distance of 1,000 units. Adjust that distance to your scene scale. Frame limiting, bloom, grading and PS2 Output remain optional.
+
+Existing profiles and the fallback volume stack keep their settings. To try these defaults in an existing scene, use a separate global volume at a lower priority than your existing overrides. Disable that volume to revert. For a native raster with the other effects intact, set **Aspect Ratio Mode** to **Native**.
+
+For a blank profile, add **HauntedPS1 → QualityOverrideVolume** and override **Enable PS2 Rendering** to On. This allows resolution changes, subpixel snapping, draw distance, frame limiting, distortion, bloom, grading and PS2 Output. Camera texture filtering works independently. In Scene view, enable post-processing to preview the effects.
 
 ## Camera resolution and filtering
 
@@ -37,6 +45,14 @@ With **Bilinear Mipmaps** forced on, **Anisotropic Filtering** defaults to **8×
 
 The filtering override affects PSXLit and terrain material sampling. It does not change texture import settings or smooth the final framebuffer.
 
+## Shared camera outputs
+
+For split screen, assign each camera a normalized **Viewport Rect**. The pipeline applies it to both the display and explicit render textures. When cameras share a render texture, each draws into its rectangle and preserves the other pixels.
+
+For a first-person weapon, render the world first. Use a second game camera with **Depth Only**, the same output and viewport, and a culling mask limited to the weapon. It starts with fresh depth and a transparent background, then composites over the world after optional PS2 output. PSXLit supports opaque, cutout, straight-alpha, premultiplied and additive weapon materials. Keep multiply and subtractive effects on the world camera. They require the destination colour and are skipped on this separate layer. Custom shaders must output premultiplied colour and coverage into the layer. The overlay skips colour grading to preserve transparent black. It has no access to world depth or colour for distortion.
+
+Turning off **Depth Buffer Enabled** uses back-to-front opaque sorting. Projected decals, distortion and emission bloom require depth and are skipped. Ordinary bloom and grading still work.
+
 ## PSXLit highlights and reflections
 
 Enable **Specular Highlights** on a material with dynamic lighting for a tinted Phong highlight. Higher **Highlight Power** narrows the highlight. Start with low **Highlight Strength** on bright lights. This adds a per-pixel light loop even on vertex-shaded objects. Custom scene lightmaps skip that loop.
@@ -47,7 +63,7 @@ Both effects use **Gloss Mask (R/G)** with the base texture UVs. Import it with 
 
 ## PS2 framebuffer output
 
-Enable PSX quality, add **HauntedPS1 → PS2 Output** and override **Is Enabled**. The effect runs on the final framebuffer including any HUD drawn into it. The disabled path keeps the original point blit. For a 448-line picture, set CameraVolume to **Anamorphic**, 640 × 448.
+Turn on **Enable PS2 Rendering**, add **HauntedPS1 → PS2 Output** and override **Is Enabled**. The effect runs on the final framebuffer including any HUD drawn into it. The disabled path keeps the original point blit. For a 448-line picture, set CameraVolume to **Anamorphic**, 640 × 448.
 
 - **Interlaced / Field** reads alternating rows of the full buffer. **Frame** reads every row on each field. For Frame, supply a field-height buffer such as 640 × 224. These names follow SMODE2.FFMD in the [GS User’s Manual, chapter 5](https://www.scribd.com/document/784545197/GS-Users-Manual). Frame mode leaves projection jitter and generation of new field images to the application.
 - **Merge Circuits** follows [PS2SDK libgraph](https://github.com/ps2dev/ps2sdk/blob/master/ee/graph/src/graph_mode.c#L244-L315). Two reads from the same image start one row apart. **Circuit Alpha** weights the first row by ALP/255 and the next by (255−ALP)/255. The default 112 comes from that library. The shorter second circuit returns black below its image. Turn off Interlaced to inspect the merge on all rows, or turn off Merge Circuits to see individual fields without filtering.
@@ -82,6 +98,8 @@ Decals are composited before fog so distant marks fade with the surfaces beneath
 
 ## Bloom and colour grading
 
+**Emission Layers** restricts the extra HDR draw to the selected layers. Include all potential emitters, even ones that start with zero bloom and use an animated material or property block. Exclude scenery layers that never emit. Objects on excluded layers still occlude emitters. The default includes every layer for compatibility.
+
 Add these overrides to the volume profile under **HauntedPS1**. Turn on **Is Enabled** for each effect you want to use.
 
 - **PSX Bloom** — Start with threshold and intensity, then tune radius. Use a fixed **Reference Height** for a consistent glow as render resolution changes. Set it to zero to size the bloom buffers from the current render resolution. For glowing PSXLit materials, set an HDR emission colour and increase **Emission Strength** in the bloom override.
@@ -89,7 +107,7 @@ Add these overrides to the volume profile under **HauntedPS1**. Turn on **Is Ena
 
 ## Local distortion
 
-With PSX quality enabled, add **HauntedPS1 → PSX Distortion** to a quad or billboard particle system. Give it a single material using **HauntedPSX/Local Distortion**. Use full 0–1 UVs and vertex alpha for fading.
+With **Enable PS2 Rendering** on, add **HauntedPS1 → PSX Distortion** to a quad or billboard particle system. Give it a single material using **HauntedPSX/Local Distortion**. Use full 0–1 UVs and vertex alpha for fading.
 
 - **Heat Haze** animates automatically. Adjust speed and frequency for rising air.
 - **Shockwave** works on a camera-facing, unrotated billboard. Grow it with Size over Lifetime and fade it with Color over Lifetime. Width controls the band as a fraction of its radius.
