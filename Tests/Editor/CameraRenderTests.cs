@@ -257,6 +257,16 @@ namespace HauntedPSX.RenderPipelines.PSX.Tests
                 environment.strength.value = 0;
                 Assert.Less(Sample(all, 24).g, .1f, "Mirror retained a disabled environment");
 
+                // At 60 degrees the wall meets the pool at row 33.86 of 96.
+                // Row 33 is water, but its quarter-resolution filter reaches sky at 34.
+                all.fieldOfView = 60;
+                pool.transform.localPosition = new Vector3(0, -.51f, 3);
+                all.backgroundColor = Color.white;
+                profile.Add<SkyVolume>(true).skyMode.value = SkyVolume.SkyMode.BackgroundColor;
+                water.SetFloat("_Shore", .001f);
+                surface.reflection = PSXWater.Resolution.Quarter;
+                Assert.Less(Sample(all, 33).maxColorComponent, .1f, "Clipped sky leaked into the reflected wall");
+
                 // Alternating reflection resolutions used to allocate on every switch.
                 var pipeline = (PSXRenderPipeline)RenderPipelineManager.currentPipeline;
                 var initial = pipeline.WaterMirrorTexture;

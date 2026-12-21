@@ -9,7 +9,7 @@
 - The optional blue-noise set, white noise, skull pattern and two sample sky tiles are no longer shipped. Copy any of these textures used by external projects into the project with their metadata before upgrading.
 
 - The fork now targets Unity 6.4 (6000.4) with Render Pipelines Core 17.4.0. The Unity version notes in the upstream history apply to the original pipeline.
-- PSXLit, terrain and grass now snap screen positions to a 1/16-pixel grid. Affine texture warping, geometry pushback and geometry precision overrides have been removed. Update custom shaders that use the old helpers to use `ApplyRasterPrecision` and perspective-correct interpolation.
+- PSXLit, terrain and grass leave subpixel positioning to the rasteriser. Affine texture warping, geometry pushback and geometry precision overrides have been removed. Update custom shaders that use the old helpers to use `ApplyRasterPrecision` and perspective-correct interpolation.
 - The final blit replaces CRT simulation. Remove obsolete CRT overrides from volume profiles. Aspect fitting and vertical orientation are preserved.
 - Cameras render at native resolution by default. To keep a low-resolution look, override the raster dimensions in CameraVolume and select a non-native aspect mode.
 

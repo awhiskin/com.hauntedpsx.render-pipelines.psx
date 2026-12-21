@@ -158,6 +158,7 @@ Shader "HauntedPSX/Planar Water"
                 float2 size = _ScreenSizeRasterization.xy;
                 // Without scene copies retain the opaque tint, ripples and reflections.
                 float thickness = 0, shore = 1;
+                float2 mirrorOffset = -ripple * _MirrorPixels;
                 float3 scene = _Tint.rgb, transmission = _Tint.rgb;
                 UNITY_BRANCH if (_PSXWaterRefraction > 0)
                 {
@@ -170,6 +171,18 @@ Shader "HauntedPSX/Planar Water"
                     // Plane depth is affine in orthographic views, reciprocal depth in perspective.
                     float planeDepth = ortho ? surface : rcp(surface);
                     float2 gradient = float2(ddx(planeDepth), ddy(planeDepth));
+                    // In screen space the gradient points toward nearer water (reverse
+                    // for linear orthographic depth). Keep the bilinear mirror footprint
+                    // on this side of the shore, even when one texel spans several pixels.
+                    mirrorOffset *= shore;
+                    float2 toward = ortho ? -gradient : gradient;
+                    float clearance = ortho ? thickness : planeDepth - rcp(surface + thickness);
+                    uint mw, mh;
+                    _PSXWaterMirror.GetDimensions(mw, mh);
+                    float2 footprint = size / float2(mw, mh);
+                    float deficit = dot(abs(toward), footprint) - clearance - dot(toward, mirrorOffset);
+                    mirrorOffset += toward * (max(0, deficit) / max(1e-16, dot(toward, toward)));
+
                     float displaced = planeDepth + dot(gradient, floor(source) - floor(i.position.xy));
                     float sourceSurface = ortho ? displaced : rcp(max(1e-6, displaced));
                     if (EyeDepth(int2(source)) <= max(surface, sourceSurface)) source = i.position.xy;
@@ -182,7 +195,7 @@ Shader "HauntedPSX/Planar Water"
                     reflection = SAMPLE_TEXTURECUBE_LOD(_PSXEnvironmentCube, sampler_PSXEnvironmentCube,
                         reflect(-view, normal), 0).rgb * _PSXEnvironmentParams.y;
                 float planar = saturate(5 * (1 - distanceWS / max(_PSXWaterRange, 0.001)));
-                float2 mirrorUV = clamp(i.position.xy - ripple * (_MirrorPixels * shore), 0.5, size - 0.5) / size;
+                float2 mirrorUV = clamp(i.position.xy + mirrorOffset, 0.5, size - 0.5) / size;
                 reflection = lerp(reflection, SAMPLE_TEXTURE2D_LOD(_PSXWaterMirror, s_linear_clamp_sampler, mirrorUV, 0).rgb, planar);
                 float fresnel = lerp(_Reflectance, 1, pow(1 - saturate(dot(view, normal)), 5));
                 float3 water = lerp(transmission, reflection * _ReflectTint.rgb, fresnel);

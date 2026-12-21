@@ -27,7 +27,7 @@ The new profile enables **QualityOverrideVolume → Enable PS2 Rendering**. It u
 
 Existing profiles and the fallback volume stack keep their settings. To try these defaults in an existing scene, use a separate global volume at a lower priority than your existing overrides. Disable that volume to revert. For a native raster with the other effects intact, set **Aspect Ratio Mode** to **Native**.
 
-For a blank profile, add **HauntedPS1 → QualityOverrideVolume** and override **Enable PS2 Rendering** to On. This allows resolution changes, subpixel snapping, draw distance, frame limiting, distortion, bloom, grading and PS2 Output. Camera texture filtering works independently. In Scene view, enable post-processing to preview the effects.
+For a blank profile, add **HauntedPS1 → QualityOverrideVolume** and override **Enable PS2 Rendering** to On. This allows resolution changes, draw distance, frame limiting, distortion, bloom, grading and PS2 Output. Camera texture filtering works independently. In Scene view, enable post-processing to preview the effects.
 
 ## Camera resolution and filtering
 

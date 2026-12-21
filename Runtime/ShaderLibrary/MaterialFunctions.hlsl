@@ -80,15 +80,6 @@ float4 ApplyRasterPrecision(float3 positionWS, float3 positionVS, float4 positio
 
         if (!EvaluateDrawDistanceIsVisible(positionWS, _WorldSpaceCameraPos, positionVS, _DrawDistanceFalloffMode, drawDistance.x, drawDistance.y))
             positionCS = 0.0f;
-
-        // The PS2 GS uses four fractional bits for screen-space X and Y.
-        // The viewport centre is already on the grid, so snap relative to it.
-        if (positionCS.w != 0.0f)
-        {
-            const float subpixelsPerNdcUnit = 16.0f * 0.5f;
-            float2 grid = _ScreenSizeRasterization.xy * subpixelsPerNdcUnit;
-            positionCS.xy = round(positionCS.xy / positionCS.w * grid) * (_ScreenSizeRasterization.zw / subpixelsPerNdcUnit) * positionCS.w;
-        }
     }
     return positionCS;
 }
