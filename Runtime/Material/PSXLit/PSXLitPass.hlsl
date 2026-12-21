@@ -73,6 +73,11 @@ struct Attributes
     UNITY_VERTEX_INPUT_INSTANCE_ID
 };
 
+#if defined(_VERTEX_COLOR_MODE_COLOR)
+float4 _PSXLineHead; // world position and full width, zero width disables filtering
+float4 _PSXLineTail;
+#endif
+
 struct Varyings
 {
     float4 vertex : SV_POSITION;
@@ -84,6 +89,9 @@ struct Varyings
     float4 fog : TEXCOORD5;
     float3 lighting : TEXCOORD6;
     float2 lightmapUV : TEXCOORD7;
+#if defined(_VERTEX_COLOR_MODE_COLOR)
+    float3 lineCoverage : TEXCOORD8;
+#endif
     UNITY_VERTEX_INPUT_INSTANCE_ID
 };
 
@@ -119,6 +127,25 @@ Varyings LitPassVertex(Attributes v)
     ApplyPrecisionColorOverride(precisionColor, precisionColorInverse, _PrecisionColor.rgb, _PrecisionColorInverse.rgb, precisionColorIndexNormalized, precisionChromaBit, _PrecisionColorOverrideMode, _PrecisionColorOverrideParameters);
 
     o.vertex = ApplyRasterPrecision(positionWS, positionVS, o.vertex, _DrawDistanceOverrideMode, _DrawDistanceOverride);
+#if defined(_VERTEX_COLOR_MODE_COLOR)
+    UNITY_BRANCH if (_PSXLineHead.w > 0 && o.vertex.w != 0)
+    {
+        // Stretch UVs run from head to tail. Pad the raster footprint on both
+        // sides while keeping depth on the original line for water occlusion.
+        float4 a = TransformWorldToHClip(_PSXLineHead.xyz);
+        float4 b = TransformWorldToHClip(_PSXLineTail.xyz);
+        float4 center = lerp(a, b, v.uv.x);
+        float2 axis = (b.xy * a.w - a.xy * b.w) * _ScreenSizeRasterization.xy;
+        float2 normal = float2(-axis.y, axis.x) * rsqrt(max(dot(axis, axis), 1e-12));
+        float radius = 0.25 * _PSXLineHead.w * (1 - v.uv.x)
+            * abs(UNITY_MATRIX_P._m11) * _ScreenSizeRasterization.y;
+        // Store pixel distances times clip W to cancel perspective interpolation.
+        float edge = (radius + 0.75 * center.w) * (2 * v.uv.y - 1);
+        o.vertex = center;
+        o.vertex.xy += normal * edge * 2 * _ScreenSizeRasterization.zw;
+        o.lineCoverage = float3(edge, radius, center.w);
+    }
+#endif
     o.uv.xy = uv;
     o.color = EvaluateVertexColorPerVertex(v.color);
     if (_PSXDecalPass == PSX_DECAL_DEPTH) return o;
@@ -174,6 +201,14 @@ half4 LitPassFragment(Varyings i, FRONT_FACE_TYPE cullFace : FRONT_FACE_SEMANTIC
     float4 color = _MainColor * SampleTextureWithFilterMode(TEXTURE2D_ARGS(_MainTex, sampler_MainTex), uvColor, texelSizeLod, lod);
 
     color = ApplyVertexColorPerPixelColor(color, i.color, _VertexColorBlendMode);
+#if defined(_VERTEX_COLOR_MODE_COLOR)
+    if (_PSXLineHead.w > 0)
+    {
+        // Overlap with a one-pixel box across the line, shared with emission.
+        float2 ribbon = i.lineCoverage.xy / max(i.lineCoverage.z, 1e-5);
+        color.a *= saturate(min(2 * ribbon.y, ribbon.y + 0.5 - abs(ribbon.x)));
+    }
+#endif
 
     // Derivatives need the full quad before alpha clipping and distance rejection.
     // Mesh UVs already include tiling. World projections scale each axis below.
