@@ -232,6 +232,36 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting.Tests
         }
 
         [Test]
+        public void LightmapsKeepWithinTheirTexelBudget()
+        {
+            // A 100 m floor: at 8 samples per metre it would need a 1024² map alone.
+            _ground.transform.localScale = new Vector3(10f, 1f, 10f);
+            _baker.bakeLightmaps = true;
+            _baker.texelsPerMetre = 8f;
+            _baker.skyRays = 1;
+            _baker.bounces = 0;
+
+            void Check(VertexLightBake.Result result, System.Action<VertexLightBake.Result> assert)
+            {
+                try { assert(result); }
+                finally { foreach (var mesh in result.meshes) Object.DestroyImmediate(mesh.source); }
+            }
+
+            _baker.lightmapBudget = 0f;
+            Check(Bake(), r => Assert.AreEqual(8f, r.lightmapDensity, 1e-4f, "no budget: the density as set"));
+
+            _baker.lightmapBudget = 0.05f;
+            Check(Bake(), r =>
+            {
+                Assert.LessOrEqual(r.lightmapTexels, 50000, "within the budget");
+                Assert.Greater(r.lightmapTexels, 40000, "using most of it");
+                Assert.Less(r.lightmapDensity, 8f);
+                foreach (var m in r.meshes)
+                    if (m.lightmapSize > 0) Assert.AreEqual(0, m.lightmapSize % 4, "sides in steps of 4, not powers of two");
+            });
+        }
+
+        [Test]
         public void SoftShadowsAreFullWhereTheWholeSunIsSeenOrHidden()
         {
             // A sun 10 degrees across: points well clear of the box's shadow edge settle on their first five probes.
@@ -382,6 +412,53 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting.Tests
         }
 
         [Test]
+        public void SmoothingADenseSurfaceSamplesEvenlyWithinItsBudget()
+        {
+            // Lightmap texels: a 25 m floor at 8 per metre, 40,000 points, hundreds within 2.5 m of each.
+            const int side = 200;
+            var up = new Unity.Mathematics.float3(0f, 1f, 0f);
+            var positions = new Unity.Mathematics.float3[side * side];
+            var normals = new Unity.Mathematics.float3[side * side];
+            var include = new bool[side * side];
+            var values = new Unity.Mathematics.float3[side * side];
+            var random = new Unity.Mathematics.Random(7);
+            for (int z = 0; z < side; z++)
+            for (int x = 0; x < side; x++)
+            {
+                int i = z * side + x;
+                positions[i] = new Unity.Mathematics.float3(x * 0.125f, 0f, z * 0.125f);
+                normals[i] = up;
+                include[i] = true;
+                // x: a ramp, which an even spread of neighbours leaves as it is; y: noise to even out.
+                values[i] = new Unity.Mathematics.float3(positions[i].x, random.NextFloat(), 0f);
+            }
+            var smoothing = VertexLightSmoothing.Find(positions, normals, include, 2.5f);
+            Assert.LessOrEqual(smoothing.LinkCount, side * side * 65, "at most 64 neighbours apiece");
+            var before = (Unity.Mathematics.float3[])values.Clone();
+            smoothing.Apply(values);
+            // ~64 of the ~1,200 points in range: each point's average lands a little off centre, at random.
+            // Neighbours bunched to one side would put it a metre or more off, and all the same way.
+            float drift = 0f, worst = 0f, noise = 0f, noiseSq = 0f;
+            int tested = 0;
+            for (int z = 30; z < side - 30; z += 13)
+            for (int x = 30; x < side - 30; x += 11)
+            {
+                int i = z * side + x;
+                float off = values[i].x - before[i].x;
+                drift += off;
+                worst = Unity.Mathematics.math.max(worst, Unity.Mathematics.math.abs(off));
+                tested++;
+                noise += values[i].y;
+                noiseSq += values[i].y * values[i].y;
+            }
+            Assert.AreEqual(0f, drift / tested, 0.1f, "no pull to one side on average");
+            Assert.Less(worst, 1f, "every point's neighbours spread round it");
+            float mean = noise / tested;
+            Assert.AreEqual(0.5f, mean, 0.03f, "noise averages to its mean");
+            Assert.Less(Unity.Mathematics.math.sqrt(noiseSq / tested - mean * mean), 0.1f, "under a third of the noise's own 0.29 spread");
+        }
+
+        [Test]
         public void MeshesMeetingEdgeToEdgeShareTheirLightingAtTheSeam()
         {
             // Two 10 m planes side by side: the vertices along x = 5 sit at the same spots in both.
@@ -416,6 +493,72 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting.Tests
     }
     public class LightmapAssetTests
     {
+        /// <summary>Vertices whose UV2 on the GPU differs from the mesh's own.</summary>
+        static int StaleGpuUv2(Mesh mesh)
+        {
+            mesh.vertexBufferTarget |= GraphicsBuffer.Target.Raw;
+            int stream = mesh.GetVertexAttributeStream(VertexAttribute.TexCoord1);
+            int offset = mesh.GetVertexAttributeOffset(VertexAttribute.TexCoord1);
+            int stride = mesh.GetVertexBufferStride(stream);
+            bool half = mesh.GetVertexAttributeFormat(VertexAttribute.TexCoord1) == VertexAttributeFormat.Float16;
+            using var buffer = mesh.GetVertexBuffer(stream);
+            var bytes = new byte[buffer.count * buffer.stride];
+            buffer.GetData(bytes);
+            var uv = new List<Vector2>();
+            mesh.GetUVs(1, uv);
+            int stale = 0;
+            for (int i = 0; i < mesh.vertexCount; i++)
+            {
+                int at = i * stride + offset;
+                var gpu = half
+                    ? new Vector2(Mathf.HalfToFloat(System.BitConverter.ToUInt16(bytes, at)), Mathf.HalfToFloat(System.BitConverter.ToUInt16(bytes, at + 2)))
+                    : new Vector2(System.BitConverter.ToSingle(bytes, at), System.BitConverter.ToSingle(bytes, at + 4));
+                if ((gpu - uv[i]).sqrMagnitude > 1e-6f) stale++;
+            }
+            return stale;
+        }
+
+        [Test]
+        public void RebakeAtANewLightmapSizeUpdatesTheMeshTheGpuDraws()
+        {
+            var folder = "Assets/LightmapTest_" + System.Guid.NewGuid().ToString("N");
+            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            AssetDatabase.CreateFolder("Assets", System.IO.Path.GetFileName(folder));
+            var material = new Material(Shader.Find("PSX/PSXLit"));
+            try
+            {
+                var cube = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                cube.transform.localScale = Vector3.one * 20f; // 2,400 m²: its map grows with the density
+                cube.GetComponent<MeshRenderer>().sharedMaterial = material;
+                var baker = cube.AddComponent<VertexLightBaker>();
+                baker.bakeLightmaps = true;
+                baker.skySource = VertexLightBaker.SkySource.UnityAmbient;
+                baker.bounces = 0;
+                baker.skyRays = 1;
+                Assert.IsTrue(EditorSceneManager.SaveScene(scene, folder + "/Test.unity"));
+
+                baker.texelsPerMetre = 1f;
+                VertexLightBakeAssets.Bake(baker);
+                var first = CheckBinding(cube, true);
+                int firstSize = first.Lightmap.width;
+                var mesh = first.GetComponent<MeshFilter>().sharedMesh;
+                // As drawing it would, this puts the first layout on the GPU before the rebake.
+                Assert.AreEqual(0, StaleGpuUv2(mesh));
+                baker.texelsPerMetre = 4f;
+                VertexLightBakeAssets.Bake(baker);
+                var second = CheckBinding(cube, true);
+                Assert.AreNotEqual(firstSize, second.Lightmap.width, "the map changed size");
+                Assert.AreEqual(mesh, second.GetComponent<MeshFilter>().sharedMesh, "same mesh asset");
+                Assert.AreEqual(0, StaleGpuUv2(mesh), "the GPU draws the new UV2 layout");
+            }
+            finally
+            {
+                EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+                Object.DestroyImmediate(material);
+                AssetDatabase.DeleteAsset(folder);
+            }
+        }
+
         [Test]
         public void RebakeBindsImportedTextureAndKeepsSavedMeshAndLightmapReferences()
         {

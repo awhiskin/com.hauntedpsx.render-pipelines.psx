@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Unity.Collections;
 using Unity.Mathematics;
 using UnityEditor;
@@ -29,12 +30,77 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting.Editor
             return area;
         }
 
-        // Unwrap only the transient render copy. The collider, UV0 and imported mesh stay untouched.
-        static int Unwrap(Mesh mesh, Matrix4x4 transform, float density)
+        /// <summary>The mesh a renderer is lit with: its original, not a baked copy.</summary>
+        static Mesh SourceMesh(MeshRenderer renderer)
         {
-            float area = WorldArea(mesh, transform);
-            // Allow roughly half the sheet for space between charts. Small props still need padding.
-            int size = Mathf.Clamp(Mathf.NextPowerOfTwo(Mathf.CeilToInt(Mathf.Sqrt(area * 2) * density)), 32, 1024);
+            if (!renderer.TryGetComponent<MeshFilter>(out var filter)) return null;
+            var lit = renderer.GetComponent<VertexLitMesh>();
+            return lit != null && lit.sourceMesh != null ? lit.sourceMesh : filter.sharedMesh;
+        }
+
+        const int MinLightmapSize = 32, MaxLightmapSize = 1024;
+
+        /// <summary>Lowest density the budget can take a scene to, in samples per metre.</summary>
+        const float MinTexelsPerMetre = 0.25f;
+
+        /// <summary>
+        /// Sides of a lightmap for <paramref name="area"/> m² at <paramref name="density"/> samples per metre, in steps
+        /// of 4. Roughly half the sheet goes to space between charts; small props still need their padding.
+        /// </summary>
+        static int LightmapSize(float area, float density)
+        {
+            int side = Mathf.CeilToInt(Mathf.Sqrt(area * 2f) * density / 4f) * 4;
+            return Mathf.Clamp(side, MinLightmapSize, MaxLightmapSize);
+        }
+
+        /// <summary>
+        /// Lowers the lightmap density, for every mesh alike, to the highest that keeps the scene's texels within
+        /// its budget. Notes each renderer's area for <see cref="AddMesh"/>.
+        /// </summary>
+        static void FitLightmapBudget(Context ctx, List<MeshRenderer> renderers)
+        {
+            var areas = new List<float>();
+            foreach (var r in renderers)
+            {
+                var mesh = SourceMesh(r);
+                if (mesh == null) continue;
+                float area = WorldArea(mesh, r.transform.localToWorldMatrix);
+                ctx.areas[r] = area;
+                areas.Add(area);
+            }
+
+            long Texels(float density)
+            {
+                long total = 0;
+                foreach (float a in areas)
+                {
+                    long side = LightmapSize(a, density);
+                    total += side * side;
+                }
+                return total;
+            }
+
+            float budget = ctx.settings.lightmapBudget, most = ctx.settings.texelsPerMetre;
+            if (budget <= 0f || Texels(most) <= budget) return;
+            float lo = MinTexelsPerMetre, hi = most;
+            if (Texels(lo) > budget)
+            {
+                Debug.LogWarning($"[Vertex Lighting] Even {lo} lightmap samples per metre needs {Texels(lo) / 1e6:F1}M texels, over the budget of {budget / 1e6:F1}M: baking at that. Raise the budget, or light some meshes with vertex colours.");
+                ctx.settings.texelsPerMetre = lo;
+                return;
+            }
+            for (int step = 0; step < 24; step++)
+            {
+                float mid = (lo + hi) * 0.5f;
+                if (Texels(mid) <= budget) lo = mid;
+                else hi = mid;
+            }
+            ctx.settings.texelsPerMetre = lo;
+        }
+
+        // Unwrap only the transient render copy. The collider, UV0 and imported mesh stay untouched.
+        static int Unwrap(Mesh mesh, int size)
+        {
             UnwrapParam.SetDefaults(out var settings);
             settings.packMargin = 4f / size;
             if (!Unwrapping.GenerateSecondaryUVSet(mesh, settings) || !mesh.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.TexCoord1))

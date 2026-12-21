@@ -68,6 +68,8 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting.Editor
             public bool preview;
             public bool burst;       // the ray jobs ran Burst-compiled, not as plain C#
             public string timings;   // seconds per stage
+            public float lightmapDensity; // samples per metre the lightmaps were made at; zero for vertex colours
+            public long lightmapTexels;   // all mesh lightmaps together
         }
 
         /// <summary>The baker's settings for one bake: as set, or cut down for a quick preview.</summary>
@@ -75,7 +77,8 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting.Editor
         {
             public int skyRays, bounceRays, shadowRays, bounces;
             public float skyIntensity, bounceIntensity, rayBias, maxRayDistance, terrainSampleSpacing;
-            public float texelsPerMetre; // zero for vertex colours
+            public float texelsPerMetre; // zero for vertex colours; the budget may lower it before the meshes are read
+            public float lightmapBudget; // most lightmap texels; zero: no limit
             public float proBuilderGrid; // 0: ProBuilder meshes aren't cut
             public float smoothing;      // radius (m) sky and bounce light are averaged over; 0: only seams are welded
 
@@ -87,6 +90,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting.Editor
                     bounces = Mathf.Clamp(b.bounces, 0, 4), skyIntensity = b.skyIntensity, bounceIntensity = b.bounceIntensity,
                     rayBias = b.rayBias, maxRayDistance = b.maxRayDistance, terrainSampleSpacing = Mathf.Max(0.1f, b.terrainSampleSpacing),
                     texelsPerMetre = b.bakeLightmaps ? Mathf.Clamp(b.texelsPerMetre, 1f, 8f) : 0f,
+                    lightmapBudget = Mathf.Max(0f, b.lightmapBudget) * 1e6f,
                     proBuilderGrid = b.proBuilderGridSize > 0f ? Mathf.Max(0.25f, b.proBuilderGridSize) : 0f,
                     smoothing = Mathf.Max(0f, b.indirectSmoothing),
                 };
@@ -100,6 +104,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting.Editor
                     s.terrainSampleSpacing *= 2f;
                     s.proBuilderGrid *= 2f;
                     s.texelsPerMetre *= 0.5f;
+                    s.lightmapBudget *= 0.25f;
                 }
                 return s;
             }
@@ -192,6 +197,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting.Editor
             public readonly List<Mesh> copies = new List<Mesh>();
 
             public VertexLightSmoothing weld, smooth; // mesh points at the same spot; and within the smoothing radius
+            public readonly Dictionary<MeshRenderer, float> areas = new Dictionary<MeshRenderer, float>(); // world m², lightmaps only
 
             public string skySource;
             public long rays;
@@ -238,11 +244,17 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting.Editor
             var slice = Stopwatch.StartNew();
             if (ctx.Stop("Reading scene geometry", 0)) return null;
 
+            var renderers = new List<MeshRenderer>();
             foreach (var r in baker.GetComponentsInChildren<MeshRenderer>())
             {
                 // A ProBuilder mesh drawn by its baked copy has its own renderer off; light the mesh, not the copy.
                 if (r.TryGetComponent<VertexLitProxy>(out _)) continue;
-                if (r.enabled || (r.TryGetComponent<VertexLitMesh>(out var lit) && lit.proxy != null)) await AddMesh(ctx, r);
+                if (r.enabled || (r.TryGetComponent<VertexLitMesh>(out var lit) && lit.proxy != null)) renderers.Add(r);
+            }
+            if (ctx.settings.texelsPerMetre > 0f) FitLightmapBudget(ctx, renderers);
+            foreach (var r in renderers)
+            {
+                await AddMesh(ctx, r);
                 if (interactive && slice.ElapsedMilliseconds >= 12)
                 {
                     await Task.Yield();
@@ -267,7 +279,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting.Editor
             var integrateSky = VertexLightingSky.Capture(baker, out ctx.skySource, token);
             await ctx.Work(() => Flatten(ctx, integrateSky()));
             if (ctx.Stop("Finding smoothing neighbours", 0)) return null;
-            await ctx.Work(() => FindNeighbours(ctx));
+            await FindNeighbours(ctx);
             ctx.Lap("prepare");
 
             lights ??= SceneLights(baker.gameObject.scene);
@@ -307,7 +319,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting.Editor
             {
                 probes = probes, probeSun = probeSun,
                 vertices = ctx.positions.Length, rays = ctx.rays, skySource = ctx.skySource, preview = preview,
-                burst = RunsBurst(), timings = ctx.timings.ToString(),
+                burst = RunsBurst(), timings = ctx.timings.ToString(), lightmapDensity = ctx.settings.texelsPerMetre,
             };
             await ctx.Work(() => CollectLighting(ctx, result));
             token.ThrowIfCancellationRequested();
@@ -326,6 +338,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting.Editor
                     var c = ctx.previous[s.offset + i];
                     lighting[i] = new Color(c.x, c.y, c.z, 1f);
                 }
+                if (s.map != null) result.lightmapTexels += (long)s.map.size * s.map.size;
                 if (!ReferenceEquals(s.renderer, null))
                     result.meshes.Add(new MeshLighting { renderer = s.renderer, source = s.source, lighting = s.map?.Expand(lighting) ?? lighting, lightmapSize = s.map?.size ?? 0, cut = s.cut });
                 else
@@ -358,9 +371,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting.Editor
         static async Task AddMesh(Context ctx, MeshRenderer renderer)
         {
             var filter = renderer.GetComponent<MeshFilter>();
-            if (filter == null) return;
-            var lit = renderer.GetComponent<VertexLitMesh>();
-            var mesh = lit != null && lit.sourceMesh != null ? lit.sourceMesh : filter.sharedMesh;
+            var mesh = SourceMesh(renderer);
             if (mesh == null) return;
             // ProBuilder meshes are lit on a copy cut along the world grid; the bake draws it in their place.
             bool mapped = ctx.settings.texelsPerMetre > 0;
@@ -371,7 +382,8 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting.Editor
 
             if (mapped) mesh = Object.Instantiate(mesh);
             if (mapped || cut) ctx.copies.Add(mesh);
-            int mapSize = mapped ? Unwrap(mesh, renderer.transform.localToWorldMatrix, ctx.settings.texelsPerMetre) : 0;
+            int mapSize = mapped ? Unwrap(mesh, LightmapSize(ctx.areas.TryGetValue(renderer, out float area) ? area
+                : WorldArea(mesh, renderer.transform.localToWorldMatrix), ctx.settings.texelsPerMetre)) : 0;
 
             using var snapshot = UnityEditor.MeshUtility.AcquireReadOnlyMeshData(mesh);
             var raw = snapshot[0];
@@ -681,6 +693,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting.Editor
             float range = light.range, outer = light.spotAngle, inner = light.innerSpotAngle;
             bool spot = light.type == LightType.Spot;
             string stage = $"Shadows from {light.name}";
+            if (ctx.Stop(stage, 0)) return;
             await ctx.Work(() =>
             {
                 foreach (var s in ctx.surfaces)
@@ -744,19 +757,21 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting.Editor
         }
 
         /// <summary>Finds which mesh points share lighting: those at the same spot (seams), and those within the smoothing radius.</summary>
-        static void FindNeighbours(Context ctx)
+        static async Task FindNeighbours(Context ctx)
         {
             int n = ctx.positions.Length;
-            var positions = ctx.positions.ToArray();
-            var normals = ctx.normals.ToArray();
-            var include = new bool[n];
+            var meshPoint = new bool[n];
             foreach (var s in ctx.surfaces)
                 if (!ReferenceEquals(s.renderer, null))
-                    for (int i = 0; i < s.count; i++) include[s.offset + i] = true;
-            ctx.weld = VertexLightSmoothing.Find(positions, normals, include, VertexLightSmoothing.WeldDistance, ctx.token);
-            ctx.smooth = ctx.settings.smoothing > VertexLightSmoothing.WeldDistance
-                ? VertexLightSmoothing.Find(positions, normals, include, ctx.settings.smoothing, ctx.token)
-                : ctx.weld;
+                    for (int i = 0; i < s.count; i++) meshPoint[s.offset + i] = true;
+            using var include = new NativeArray<bool>(meshPoint, Allocator.Persistent);
+            bool smoothing = ctx.settings.smoothing > VertexLightSmoothing.WeldDistance;
+            // Both searches only read the points, so they run side by side.
+            using var weld = VertexLightSmoothing.Search.Schedule(ctx.positions, ctx.normals, include, VertexLightSmoothing.WeldDistance);
+            using var smooth = smoothing ? VertexLightSmoothing.Search.Schedule(ctx.positions, ctx.normals, include, ctx.settings.smoothing) : null;
+            await ctx.Finish(smoothing ? JobHandle.CombineDependencies(weld.Handle, smooth.Handle) : weld.Handle);
+            ctx.weld = weld.Result();
+            ctx.smooth = smoothing ? smooth.Result() : ctx.weld;
         }
 
         static void Smooth(NativeArray<float3> values, VertexLightSmoothing neighbours)

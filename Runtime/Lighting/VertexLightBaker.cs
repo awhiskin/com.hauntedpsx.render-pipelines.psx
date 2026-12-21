@@ -29,8 +29,10 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting
         [Header("Mesh output")]
         [Tooltip("Bake a bilinear lightmap for each mesh on a UV2 copy. Off uses vertex colours. Bake again after switching.")]
         public bool bakeLightmaps;
-        [Tooltip("Target lightmap samples per metre, up to 1024 × 1024 per renderer. Preview halves this density.")]
+        [Tooltip("Most lightmap samples per metre, up to 1024 × 1024 per renderer. The budget can lower it. Preview halves this density.")]
         [Range(1, 8)] public float texelsPerMetre = 4f;
+        [Tooltip("Most lightmap texels in the scene, in millions; 0: no limit. Bake time and memory follow it. When the meshes would need more at Texels Per Metre, the bake picks the highest density that fits (the log says which). Preview uses a quarter.")]
+        [Min(0f)] public float lightmapBudget = 2f;
 
         [Header("Sky")]
         [Tooltip("Where sky light comes from. Sky Volume uses the skybox texture of the scene's HPSXRP sky volume, so shade matches the sky drawn behind everything; Unity Ambient uses Lighting > Environment.")]

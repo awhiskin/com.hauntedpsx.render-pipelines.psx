@@ -187,6 +187,42 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting.Editor
             }
         }
 
+        /// <summary>
+        /// Puts <paramref name="from"/>'s geometry into <paramref name="to"/>, keeping its asset identity. Not
+        /// CopySerialized: that leaves the GPU copy with the old UV2, so a lightmap that changed size reads scrambled.
+        /// </summary>
+        static void CopyMesh(Mesh from, Mesh to)
+        {
+            to.Clear();
+            to.name = from.name;
+            to.indexFormat = from.indexFormat;
+            to.SetVertices(from.vertices);
+            to.SetNormals(from.normals);
+            to.SetTangents(from.tangents);
+            to.SetColors(from.colors32);
+            for (int channel = 0; channel < 8; channel++)
+            {
+                var attribute = VertexAttribute.TexCoord0 + channel;
+                if (!from.HasVertexAttribute(attribute)) continue;
+                if (from.GetVertexAttributeDimension(attribute) <= 2)
+                {
+                    var uv = new List<Vector2>();
+                    from.GetUVs(channel, uv);
+                    to.SetUVs(channel, uv);
+                }
+                else
+                {
+                    var uv = new List<Vector4>();
+                    from.GetUVs(channel, uv);
+                    to.SetUVs(channel, uv);
+                }
+            }
+            to.subMeshCount = from.subMeshCount;
+            for (int sub = 0; sub < from.subMeshCount; sub++)
+                to.SetIndices(from.GetIndices(sub, false), from.GetTopology(sub), sub, false, (int)from.GetBaseVertex(sub));
+            to.bounds = from.bounds;
+        }
+
         static void Apply(VertexLightBaker baker, Scene scene, string path, VertexLightingData data,
             VertexLightBake.Result result, Dictionary<Component, Texture2D> textures)
         {
@@ -206,7 +242,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting.Editor
 
                 var oldMesh = filter.sharedMesh;
                 var oldTexture = previous.Lightmap;
-                EditorUtility.CopySerialized(m.source, oldMesh);
+                CopyMesh(m.source, oldMesh);
                 EditorUtility.CopySerialized(textures[m.renderer], oldTexture);
                 oldTexture.Apply(false, false);
                 EditorUtility.SetDirty(oldMesh);
@@ -302,7 +338,9 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting.Editor
 
             if (result.probes != null)
                 Debug.Log(LogPrefix + $"Dynamic probes: {result.probes.DetailedBlocks:N0} detailed blocks, {result.probes.Bytes / 1024f:N1} KiB packed.");
-            Debug.Log(LogPrefix + (result.preview ? "Preview: " : "") + $"Baked {result.meshes.Count} meshes and {result.terrains.Count} terrain(s) ({result.vertices:N0} points lit, {result.rays / 1e6:F1}M rays, sky from {result.skySource}) in {result.seconds:F1}s into {path}. Burst: {(result.burst ? "on" : "OFF, running as plain C#")}. Times: {result.timings}." +
+            Debug.Log(LogPrefix + (result.preview ? "Preview: " : "") + $"Baked {result.meshes.Count} meshes and {result.terrains.Count} terrain(s) ({result.vertices:N0} points lit, {result.rays / 1e6:F1}M rays, sky from {result.skySource}) in {result.seconds:F1}s into {path}." +
+                      (result.lightmapTexels > 0 ? $" Lightmaps: {result.lightmapTexels / 1e6:F2}M texels at {result.lightmapDensity:F2} per metre (most {baker.texelsPerMetre:0.##}{(baker.lightmapBudget > 0f ? $", budget {baker.lightmapBudget:0.##}M" : "")})." : "") +
+                      $" Burst: {(result.burst ? "on" : "OFF, running as plain C#")}. Times: {result.timings}." +
                       (changed > 0 ? $" Set {changed} material(s) to vertex colour lighting." : ""));
             if (volumes == 0)
                 Debug.LogWarning(LogPrefix + $"No lighting volume in the scene to set up: add HauntedPS1/LightingVolume to a volume profile and set Vertex Color Lighting Multiplier to {baker.overbright}, or the baked lighting won't show.");
