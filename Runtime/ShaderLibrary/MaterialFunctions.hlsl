@@ -295,6 +295,17 @@ float3 EvaluateLightingPerPixel(float3 positionWS, float3 normalWS, float3 verte
     if (_LightingIsEnabled > 0.5f)
     {
         lighting = vertexLighting;
+#if defined(PSX_SPOT_COOKIE) && defined(_LIGHTING_DYNAMIC_ON)
+        UNITY_BRANCH if (_AdditionalLightsCount.z > 0 && _IsPSXQualityEnabled)
+        {
+    #if defined(LIGHTMAP_SHADOW_MASK)
+            half4 shadowMask = SampleShadowMask(lightmapUV);
+    #else
+            half4 shadowMask = 1.0h;
+    #endif
+            lighting += EvaluateDynamicLighting(positionWS, normalWS, shadowMask, false, true) * _DynamicLightingMultiplier;
+        }
+#endif
     }
 #endif
 #elif defined(_SHADING_EVALUATION_MODE_PER_PIXEL)

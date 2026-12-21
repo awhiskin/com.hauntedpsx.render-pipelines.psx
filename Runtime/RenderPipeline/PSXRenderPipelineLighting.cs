@@ -22,6 +22,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
         Vector4 k_DefaultLightSpotDirection = new Vector4(0.0f, 0.0f, 1.0f, 0.0f);
         Vector4 k_DefaultLightsProbeChannel = new Vector4(-1.0f, 1.0f, 0.0f, 0.0f);
 
+        readonly SpotCookieAtlas m_SpotCookies = new SpotCookieAtlas();
         Vector4[] m_AdditionalLightPositions;
         Vector4[] m_AdditionalLightColors;
         Vector4[] m_AdditionalLightAttenuations;
@@ -46,6 +47,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
         void DisposeLighting()
         {
             // Clear callback for converting light sources from HPSXRP representation to lightmapper representation.
+            m_SpotCookies.Dispose();
             Lightmapping.ResetDelegate();
         }
 
@@ -74,6 +76,9 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                 // Respect the sceneview lighting enabled / disabled toggle.
                 lightingIsEnabled &= !CoreUtils.IsSceneLightingDisabled(camera);
 
+                // Disable the previous camera’s cookie variant even on early exits.
+                CoreUtils.SetKeyword(cmd, PSXShaderKeywords.k_PSX_SPOT_COOKIES, false);
+                cmd.SetGlobalVector(PSXShaderIDs._AdditionalLightsCount, Vector4.zero);
                 if (!lightingIsEnabled) { return; }
                 if (volumeSettings.dynamicLightingMultiplier.value == 0.0f) { return; }
 
@@ -88,11 +93,10 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                 EnsureAdditionalLightData(capacity);
 
                 int additionalLightsCount = SetupPerObjectLightIndices(camera, ref cullingResults, dynamicLightsMaxCount);
-                if (additionalLightsCount == 0)
-                {
-                    cmd.SetGlobalVector(PSXShaderIDs._AdditionalLightsCount, Vector4.zero);
-                    return;
-                }
+                if (additionalLightsCount == 0) return;
+
+                m_SpotCookies.BeginCamera();
+                int cookieCount = 0;
 
                 int localBakeLights = 0;
                 for (int i = 0, lightIter = 0; i < cullingResults.visibleLights.Length && lightIter < dynamicLightsMaxCount; ++i)
@@ -109,6 +113,12 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                             out m_AdditionalLightSpotDirections[lightIter],
                             out m_AdditionalLightOcclusionProbeChannels[lightIter]
                         );
+                        // Spot direction w is a one-based projector index. Zero means unmasked.
+                        if (cookieCount < SpotCookieAtlas.Capacity && light.lightType == LightType.Spot &&
+                            light.light.cookie is Texture cookie && cookie &&
+                            m_SpotCookies.Add(cmd, cookieCount, cookie, WorldToSpot(light.light.transform, light.spotAngle)))
+                            m_AdditionalLightSpotDirections[lightIter].w = ++cookieCount;
+
                         // Directional lights use zw for the probe key. Only punctual lights use z as a bake flag.
                         if (m_AdditionalLightPositions[lightIter].w != 0f && m_AdditionalLightOcclusionProbeChannels[lightIter].z != 0f)
                             localBakeLights++;
@@ -116,17 +126,26 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                     }
                 }
 
+                m_SpotCookies.Bind(cmd);
                 cmd.SetGlobalVectorArray(PSXShaderIDs._AdditionalLightsPosition, m_AdditionalLightPositions);
                 cmd.SetGlobalVectorArray(PSXShaderIDs._AdditionalLightsColor, m_AdditionalLightColors);
                 cmd.SetGlobalVectorArray(PSXShaderIDs._AdditionalLightsAttenuation, m_AdditionalLightAttenuations);
                 cmd.SetGlobalVectorArray(PSXShaderIDs._AdditionalLightsSpotDir, m_AdditionalLightSpotDirections);
                 cmd.SetGlobalVectorArray(PSXShaderIDs._AdditionalLightOcclusionProbeChannel, m_AdditionalLightOcclusionProbeChannels);
 
-                cmd.SetGlobalVector(PSXShaderIDs._AdditionalLightsCount, new Vector4(dynamicLightsMaxPerObjectCount, localBakeLights, 0.0f, 0.0f));
+                cmd.SetGlobalVector(PSXShaderIDs._AdditionalLightsCount, new Vector4(dynamicLightsMaxPerObjectCount, localBakeLights, cookieCount, additionalLightsCount));
 
                 // Turn on Shadow Mask sampling globally if we encountered a mixed light set to ShadowMask.
                 CoreUtils.SetKeyword(cmd, PSXShaderKeywords.k_LIGHTMAP_SHADOW_MASK, m_MixedLightingSetup == MixedLightingSetup.ShadowMask);
             }
+        }
+
+        internal static Matrix4x4 WorldToSpot(Transform projector, float angle)
+        {
+            // Unity spots face local +Z. At depth z the cone radius is z * tan(half angle).
+            float scale = 1f / Mathf.Tan(angle * Mathf.Deg2Rad * 0.5f);
+            return Matrix4x4.Scale(new Vector3(scale, scale, 1f)) *
+                Matrix4x4.TRS(projector.position, projector.rotation, Vector3.one).inverse;
         }
 
         bool IsLightLayerVisible(int lightLayer, int cullingMask)

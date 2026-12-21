@@ -56,6 +56,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
             profile.hideFlags = HideFlags.HideAndDontSave;
             profile.Add<AccumulationMotionBlurVolume>();
             profile.Add<CameraVolume>();
+            profile.Add<EnvironmentVolume>();
             profile.Add<FogVolume>();
             profile.Add<LightingVolume>();
             profile.Add<PS2OutputVolume>();
@@ -134,6 +135,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
             CoreUtils.Destroy(bloomMaterial);
             CoreUtils.Destroy(finalBlitMaterial);
             CoreUtils.Destroy(overlayBlitMaterial);
+            DisposeWater();
             DisposeLighting();
             DeinitializeVolumeManager();
         }
@@ -278,6 +280,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
             if (TryUpdateFrameCount(cameras))
             {
                 PSXCamera.CleanUnused();
+                TrimWaterTargets();
             }
 
 #if UNITY_6000_0_OR_NEWER
@@ -352,6 +355,8 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                 // Disable reflection probes as they are currently not part of the psx render pipeline.
                 cullingParameters.cullingOptions &= ~CullingOptions.NeedsReflectionProbes;
 
+                var water = PrepareWater(context, camera, overlay, rasterizationWidth, rasterizationHeight,
+                    isPSXQualityEnabled, cullingParameters.cullingOptions, fog, fogEnabled, needsSun);
                 CullingResults cullingResults = context.Cull(ref cullingParameters);
 
                 // Setup camera for rendering (sets render target, view/projection matrices and other
@@ -361,16 +366,18 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                 bool hdrIsSupported = false;
                 RTHandle rasterizationRT = psxCamera.GetCurrentFrameRT((int)PSXCameraFrameHistoryType.Rasterization);
                 RTHandle rasterizationDepthStencilRT = psxCamera.GetCurrentFrameRT((int)PSXCameraFrameHistoryType.RasterizationDepthStencil);
-                BindRasterTarget(cmd, rasterizationRT, rasterizationDepthStencilRT);
+                PushDynamicLightingParameters(camera, cmd, ref cullingResults);
+                bool msaa = BeginOpaqueMSAA(cmd, camera, rasterizationDepthStencilRT, rasterizationWidth, rasterizationHeight);
+                if (!msaa) BindRasterTarget(cmd, rasterizationRT, rasterizationDepthStencilRT);
                 {
                     // Clear background to fog color to create seamless blend between forward-rendered fog, and "sky" / infinity.
+                    PushEnvironmentParameters(cmd);
                     PushGlobalRasterizationParameters(camera, cmd, rasterizationRT, rasterizationWidth, rasterizationHeight, hdrIsSupported);
                     PushQualityOverrideParameters(camera, cmd, isPSXQualityEnabled);
                     PushPrecisionParameters(camera, cmd, m_Asset);
                     PushFogParameters(cmd, fog, fogEnabled, needsSun ? FogSunDirection(cullingResults) : Vector3.zero);
                     PushLightingParameters(camera, cmd);
                     PushTonemapperParameters(camera, cmd);
-                    PushDynamicLightingParameters(camera, cmd, ref cullingResults);
                     PushSkyParameters(camera, cmd, skyMaterial, m_Asset, rasterizationWidth, rasterizationHeight);
                     PushTerrainGrassParameters(camera, cmd, m_Asset, rasterizationWidth, rasterizationHeight);
                     // Weapon cameras own fresh depth and composite premultiplied colour over the last present.
@@ -389,7 +396,12 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                     context.ExecuteCommandBuffer(cmd);
                     CommandBufferPool.Release(cmd);
 
-                    DrawOpaqueWithDecals(context, camera, ref cullingResults, rasterizationRT, rasterizationDepthStencilRT);
+                    DrawOpaqueWithDecals(context, camera, ref cullingResults, rasterizationRT, rasterizationDepthStencilRT, msaa);
+                    if (msaa)
+                        ResolveOpaqueMSAA(context, camera, ref cullingResults, rasterizationRT, rasterizationDepthStencilRT,
+                            rasterizationWidth, rasterizationHeight);
+                    if (visibleWater.Count != 0)
+                        DrawWater(context, water, rasterizationRT, rasterizationDepthStencilRT, rasterizationWidth, rasterizationHeight);
                     DrawMainTransparent(context, camera, ref cullingResults);
                     if (isPSXQualityEnabled)
                         DrawDistortion(context, camera, rasterizationRT, rasterizationDepthStencilRT, rasterizationWidth, rasterizationHeight);
@@ -1477,7 +1489,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
         readonly Plane[] m_DecalFrustum = new Plane[6];
 
         void DrawOpaqueWithDecals(ScriptableRenderContext context, Camera camera, ref CullingResults cullingResults,
-            RTHandle color, RTHandle depth)
+            RTHandle color, RTHandle depth, bool msaa)
         {
             var decals = PSXDecalSystem.decals;
             const GraphicsFormat format = GraphicsFormat.R16G16B16A16_SFloat;
@@ -1521,6 +1533,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
             cmd.SetRenderTarget(s_DecalTargets[0], RenderBufferLoadAction.DontCare, RenderBufferStoreAction.DontCare,
                 depth.rt, RenderBufferLoadAction.Load, RenderBufferStoreAction.Store);
             SetViewport(cmd, color);
+            if (msaa) cmd.ClearRenderTarget(true, false, Color.clear);
             cmd.SetGlobalInt(PSXShaderIDs._PSXDecalPass, 1);
             context.ExecuteCommandBuffer(cmd);
             cmd.Clear();
@@ -1539,7 +1552,12 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                 foreach (var decal in m_VisibleDecals)
                     cmd.DrawMesh(decal.cubeMesh, decal.GetDrawMatrix(), decal.material, 0, 0, decal.GetPropertyBlock());
             }
-            BindRasterTarget(cmd, color, depth);
+            if (msaa)
+            {
+                cmd.SetRenderTarget(OpaqueSamples);
+                SetViewport(cmd, color);
+            }
+            else BindRasterTarget(cmd, color, depth);
             cmd.SetGlobalTexture(PSXShaderIDs._PSXDecalScale, s_DecalTargets[0]);
             cmd.SetGlobalTexture(PSXShaderIDs._PSXDecalOffset, s_DecalTargets[1]);
             cmd.SetGlobalInt(PSXShaderIDs._PSXDecalPass, 2);

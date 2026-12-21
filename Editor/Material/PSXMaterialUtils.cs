@@ -93,8 +93,9 @@ namespace HauntedPSX.RenderPipelines.PSX.Editor
         public enum ReflectionBlendMode
         {
             Additive = 0,
-            Subtractive,
-            Multiply
+            Subtractive = 1,
+            Multiply = 2,
+            Lerp = 3
         }
 
         public enum DrawDistanceOverrideMode
@@ -397,7 +398,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Editor
                 "Controls the direction reflections are sampled from.\nReflection is the standard, physically-based (for fully smooth materials) approach.\nNormal simply uses the surface normal as the reflection sample direction. Useful for emulating old school \"MatCap\" materials.\n View uses the direction from the camera to the surface as the reflection sample direction. Useful for rendering portals.");
 
             public static readonly GUIContent reflectionBlendMode = new GUIContent("Reflection Blend Mode",
-                "Controls how reflections are blending with other incoming light at the surface. Additive is the standard, physically-based approach. Subtractive and Multiply blend modes are for special effects.");
+                "Add or subtract reflected light, multiply the surface by it, or use Lerp to replace the shaded surface with the tinted reflection according to strength and the green gloss mask.");
 
             public static readonly GUIContent BRDFMode = new GUIContent("BRDF Mode",
                 "Specifies how the material responds to lighting. BRDF stands for Bidirectional Reflectance Distribution Function.\nLambert: Standard, cheap diffuse-only response.\nWrapped Lighting: Same as Lambert, but lighting wraps to zero at 180 degrees (backface normal) instead of 90 degrees. Useful for approximating subsurface scattering, or for creating smoother lighting without needing to rely on baked data.\nWrapped Lighting is energy conserving so the reflection facing the light source will be dimmer when compared to lambert (the energy is redistributed over the sphere).");

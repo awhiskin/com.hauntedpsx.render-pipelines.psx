@@ -30,6 +30,7 @@ Shader "PSX/PSXDecal"
             #pragma prefer_hlslcc gles
             #pragma exclude_renderers d3d11_9x
             #pragma target 3.0
+            #pragma multi_compile _ _PSX_SPOT_COOKIES
 
             #pragma multi_compile_instancing
             #pragma multi_compile_local _ _DECAL_MULTIPLY

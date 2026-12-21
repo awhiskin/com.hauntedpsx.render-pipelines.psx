@@ -1,0 +1,11 @@
+fileFormatVersion: 2
+guid: d7c1362c1bf1746d39a0fc0e5ad5ff68
+ShaderImporter:
+  externalObjects: {}
+  defaultTextures:
+  - _ContactMasks: {fileID: -7511862790346261040, guid: ab1df1b0f2d10447db5a5a161c25ac38, type: 3}
+  - _Sequence: {fileID: 6991284259476209206, guid: ab1df1b0f2d10447db5a5a161c25ac38, type: 3}
+  nonModifiableTextures: []
+  userData:
+  assetBundleName:
+  assetBundleVariant:

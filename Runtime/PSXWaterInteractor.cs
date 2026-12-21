@@ -1,0 +1,125 @@
+using UnityEngine;
+
+namespace HauntedPSX.RenderPipelines.PSX.Runtime
+{
+    /// <summary>Place at the lowest point of a moving prop or on an animated foot.</summary>
+    [AddComponentMenu("HauntedPS1/PSX Water Interactor")]
+    public sealed class PSXWaterInteractor : MonoBehaviour
+    {
+        public PSXWater surface;
+        [Tooltip("Offset from this transform in world metres, e.g. from ankle to sole.")]
+        public float verticalOffset;
+        [Min(0.01f)] public float radius = 0.35f;
+        [Min(0.01f)] public float minimumSpeed = 0.45f;
+        [Min(0)] public float rearmHeight = 0.08f;
+
+        [Min(0)] public float interactionDepth = 1.5f;
+        [Min(0)] public float trailStrength = 1f;
+        [Min(0)] public float exitStrength = 0.25f;
+
+        PSXWater tracked;
+        Vector3 anchor;
+        float elapsed, ringTimer;
+        bool inContact, entered;
+        Vector3 exitPoint;
+        float exitSpeed;
+        Vector3 previous;
+        bool armed;
+
+        void OnDisable() => tracked = null;
+        void LateUpdate() => Sample(Time.deltaTime);
+
+        // LateUpdate sees the completed animation pose, including non-rigidbody motion.
+        public bool Sample(float deltaTime)
+        {
+            if (!surface || !surface.isActiveAndEnabled)
+            {
+                tracked = null;
+                return false;
+            }
+
+            var point = transform.position + Vector3.up * verticalOffset;
+            float height = surface.Height;
+            var start = previous;
+            previous = point;
+            if (tracked != surface || deltaTime <= 0)
+            {
+                tracked = surface;
+                armed = point.y > height;
+                entered = inContact = false;
+                exitSpeed = 0;
+                ringTimer = 0;
+                return false;
+            }
+
+            TrackSurface(point, start, height, deltaTime);
+            // Keep the crossing point until the probe actually clears the jitter band.
+            if (point.y <= height) exitSpeed = 0;
+            if (entered && start.y <= height && point.y > height)
+            {
+                entered = false;
+                float rise = point.y - start.y;
+                exitPoint = Vector3.Lerp(start, point, (height - start.y) / rise);
+                exitSpeed = rise / deltaTime;
+            }
+            if (point.y > height + rearmHeight)
+            {
+                armed = true;
+                if (exitStrength > 0 && exitSpeed >= minimumSpeed)
+                    surface.TrySplash(exitPoint, exitSpeed * exitStrength, radius);
+                exitSpeed = 0;
+            }
+            if (!armed || point.y > height || start.y <= height) return false;
+            armed = false;
+            float descent = start.y - point.y;
+            float speed = descent / deltaTime;
+            if (speed < minimumSpeed) return false;
+            // A fast mover can cross the whole pool between samples.
+            var hit = Vector3.Lerp(start, point, (start.y - height) / descent);
+            entered = surface.TrySplash(hit, speed, radius);
+            return entered;
+        }
+
+        void TrackSurface(Vector3 point, Vector3 start, float height, float dt)
+        {
+            float depth = height - point.y;
+            bool contact = interactionDepth > 0 && depth >= 0 && depth < interactionDepth &&
+                trailStrength > 0 && surface.Contains(point);
+            Vector3 travel = point - start;
+            travel.y = 0;
+            float speed = travel.magnitude / dt;
+            // Break history across teleports, stops, dry land or deep submersion.
+            if (!contact || speed < minimumSpeed || speed > 100)
+            {
+                inContact = false;
+                ringTimer = 0;
+                return;
+            }
+            if (!inContact)
+            {
+                anchor = surface.Contains(start) && start.y <= height && start.y > height - interactionDepth
+                    ? start : point;
+                inContact = true;
+                elapsed = 0;
+            }
+            elapsed += dt;
+            ringTimer -= dt;
+            Vector3 span = point - anchor;
+            span.y = 0;
+            if (elapsed < 0.05f || span.sqrMagnitude < 0.0025f) return;
+            float attenuation = 1 - Mathf.SmoothStep(0, 1, depth / interactionDepth);
+            float weight = Mathf.Clamp01(span.magnitude / elapsed / 12) * attenuation * trailStrength;
+            entered = true;
+            surface.Trail(anchor, point, radius, weight, false);
+            if (ringTimer <= 0)
+            {
+                // At speed, let the continuous wake dominate instead of leaving a chain of circles.
+                float ring = Mathf.Sqrt(weight) * (1 - 0.84f * Mathf.InverseLerp(5, 16, speed));
+                surface.Trail(point, point, radius, ring, true);
+                ringTimer = Mathf.Lerp(0.28f, 0.15f, Mathf.Clamp01(weight));
+            }
+            anchor = point;
+            elapsed = 0;
+        }
+    }
+}

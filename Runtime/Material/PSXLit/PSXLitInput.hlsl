@@ -4,6 +4,12 @@
 #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Common.hlsl"
 #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Macros.hlsl"
 
+#if defined(_REFLECTION_ON)
+TEXTURECUBE(_PSXEnvironmentCube);
+SAMPLER(sampler_PSXEnvironmentCube);
+float4 _PSXEnvironmentParams;
+#endif
+
 CBUFFER_START(UnityPerMaterial)
 TEXTURE2D(_DetailTex);
 SAMPLER(sampler_DetailTex);
@@ -43,6 +49,7 @@ SAMPLER(sampler_GlossMask);
 float4 _SpecularColor;
 float _SpecularStrength;
 float _SpecularPower;
+float _UseSceneEnvironment;
 float _ReflectionStrength;
 TEXTURECUBE(_ReflectionCubemap);
 SAMPLER(sampler_ReflectionCubemap);

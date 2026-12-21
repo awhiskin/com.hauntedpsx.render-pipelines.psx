@@ -6,6 +6,30 @@
 // This file is a pared down version of URP's forward lighting setup.
 // See URP's implementation as reference.
 
+// Each packed light has a one-based projector index in spotDirection.w.
+#if defined(_PSX_SPOT_COOKIES) && SHADER_TARGET >= 30 && !defined(SHADER_API_GLES)
+#define PSX_SPOT_COOKIE
+#if defined(SHADER_STAGE_FRAGMENT)
+TEXTURE2D(_PSXSpotCookie);
+SAMPLER(sampler_PSXSpotCookie);
+float4x4 _PSXWorldToSpot[8];
+
+half SpotCookie(float3 positionWS, int projector)
+{
+    float4x4 projection = _PSXWorldToSpot[projector];
+    float3 p = mul(projection, float4(positionWS, 1)).xyz;
+    UNITY_BRANCH if (p.z <= 0 || dot(p.xy, p.xy) >= p.z * p.z)
+        return 0;
+    float2 uv = 0.5 + 0.5 * p.xy / p.z;
+    // Stay half a texel inside each 128px tile, including at the cone rim.
+    uv = clamp(uv, 0.5 / 128.0, 1.0 - 0.5 / 128.0);
+    uv = projection[3].xy + uv * projection[3].zw;
+    half4 mask = SAMPLE_TEXTURE2D_LOD(_PSXSpotCookie, sampler_PSXSpotCookie, uv, 0);
+    return saturate(mask.r * mask.a);
+}
+#endif
+#endif
+
 // Abstraction over Light shading data.
 struct Light
 {
@@ -124,6 +148,11 @@ Light GetAdditionalPerObjectLight(int perObjectLightIndex, float3 positionWS, ha
         attenuation *= visibility;
     }
     
+#if defined(PSX_SPOT_COOKIE) && defined(SHADER_STAGE_FRAGMENT)
+    UNITY_BRANCH if (spotDirection.w > 0 && attenuation > 0)
+        attenuation *= SpotCookie(positionWS, (int)spotDirection.w - 1);
+#endif
+
     Light light;
     light.direction = lightDirection;
     light.distanceAttenuation = attenuation;
@@ -224,7 +253,7 @@ half3 LightingWrappedLighting(half3 lightColor, half3 lightDir, half3 normal)
     return lightColor * INV_PI * saturate(NdotL * wrapCorrectionInverse + wrapCorrectionInverse);
 }
 
-half3 EvaluateDynamicLighting(float3 positionWS, half3 normalWS, half4 shadowMask, bool localOnly)
+half3 EvaluateDynamicLighting(float3 positionWS, half3 normalWS, half4 shadowMask, bool localOnly, bool cookieOnly)
 {
     half3 outgoingRadiance = 0.0h;
     uint budget = GetAdditionalLightsCount();
@@ -251,6 +280,15 @@ half3 EvaluateDynamicLighting(float3 positionWS, half3 normalWS, half4 shadowMas
 #endif
         {
             int index = GetPerObjectLightIndex(lightIndex);
+#if defined(PSX_SPOT_COOKIE)
+            bool isCookie = _AdditionalLightsSpotDir[index].w > 0;
+    #if defined(SHADER_STAGE_VERTEX)
+            // Re-evaluate this light at the fragment, even if every vertex misses the cone.
+            if (isCookie) continue;
+    #else
+            if (cookieOnly && !isCookie) continue;
+    #endif
+#endif
             if (localOnly && (_AdditionalLightsPosition[index].w == 0 || _AdditionalLightOcclusionProbeChannel[index].z == 0))
                 continue;
             if (localOnly)
@@ -270,14 +308,14 @@ half3 EvaluateDynamicLighting(float3 positionWS, half3 normalWS, half4 shadowMas
 
 half3 EvaluateDynamicLighting(float3 positionWS, half3 normalWS, half4 shadowMask)
 {
-    return EvaluateDynamicLighting(positionWS, normalWS, shadowMask, false);
+    return EvaluateDynamicLighting(positionWS, normalWS, shadowMask, false, false);
 }
 
 float3 BakeLocalLighting(float3 positionWS, half3 normalWS)
 {
     if (_AdditionalLightsCount.y == 0 || _DynamicLightingMultiplier <= 0.0f || _LightingIsEnabled == 0)
         return 0;
-    return EvaluateDynamicLighting(positionWS, normalWS, 1.0h, true) * _DynamicLightingMultiplier;
+    return EvaluateDynamicLighting(positionWS, normalWS, 1.0h, true, false) * _DynamicLightingMultiplier;
 }
 
 #endif

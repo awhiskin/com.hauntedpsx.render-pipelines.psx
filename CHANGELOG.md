@@ -15,6 +15,10 @@
 
 ### Added
 
+- PSX Water renders planar reflections, refraction and interactive wakes on horizontal surfaces. Cameras can enable 4× opaque MSAA before water and transparents.
+- EnvironmentVolume supplies a shared cubemap to water and opt-in PSXLit materials. Lerp blends reflections using the green channel of the gloss mask.
+- Up to eight spotlight cookies share an atlas per camera. Custom lighting passes need the `_PSX_SPOT_COOKIES` multi-compile variant.
+
 - **HauntedPS1 → Create PS2 Volume Profile** creates a new profile with 640 × 448 anamorphic rendering, bilinear mipmaps, seven-bit RGB precision and moderate dithering. Existing profiles keep their settings. **Enable PS2 Rendering** is the new inspector label for the same quality override.
 
 - CameraVolume supports anamorphic output and camera-wide texture filtering. Leave Bilinear Mipmaps unchecked to keep material settings. Forcing it on defaults to 8× anisotropy and a +0.5 mip bias.
@@ -23,6 +27,9 @@
 - HDR emission, resolution-independent bloom and colour grading run before motion blur and HUD rendering.
 
 ### Fixed
+
+- Planar reflections use the current camera’s cubemap and spotlight cookies. Orthographic cameras use linear depth for water. Unsupported scene copies fall back to tinted reflective water.
+- Standalone players register the pipeline volume defaults, including EnvironmentVolume.
 
 - Additive PSXLit effects fade into fog without accumulating fog colour. Per-vertex fog applies opacity once.
 - Lightmap rebakes preserve mesh and texture file IDs for retained renderers and rebind textures after asset import.

@@ -89,6 +89,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
         public static readonly string s_FOG_COLOR_LUT_MODE_DISABLED = "_FOG_COLOR_LUT_MODE_DISABLED";
         public static readonly string s_FOG_COLOR_LUT_MODE_TEXTURE2D_DISTANCE_AND_HEIGHT = "_FOG_COLOR_LUT_MODE_TEXTURE2D_DISTANCE_AND_HEIGHT";
         public static readonly string s_FOG_COLOR_LUT_MODE_TEXTURECUBE = "_FOG_COLOR_LUT_MODE_TEXTURECUBE";
+        public const string k_PSX_SPOT_COOKIES = "_PSX_SPOT_COOKIES";
         public static readonly string k_LIGHTMAP_SHADOW_MASK = "LIGHTMAP_SHADOW_MASK";
     }
 
@@ -163,6 +164,8 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
         public static readonly int _AdditionalLightsAttenuation = Shader.PropertyToID("_AdditionalLightsAttenuation");
         public static readonly int _AdditionalLightsSpotDir = Shader.PropertyToID("_AdditionalLightsSpotDir");
         public static readonly int _AdditionalLightOcclusionProbeChannel = Shader.PropertyToID("_AdditionalLightOcclusionProbeChannel");
+        public static readonly int _PSXSpotCookie = Shader.PropertyToID("_PSXSpotCookie");
+        public static readonly int _PSXWorldToSpot = Shader.PropertyToID("_PSXWorldToSpot");
         public static readonly int _AdditionalLightsCount = Shader.PropertyToID("_AdditionalLightsCount");
         public static readonly int _SkyColor = Shader.PropertyToID("_SkyColor");
         public static readonly int _SkyboxTextureCube = Shader.PropertyToID("_SkyboxTextureCube");

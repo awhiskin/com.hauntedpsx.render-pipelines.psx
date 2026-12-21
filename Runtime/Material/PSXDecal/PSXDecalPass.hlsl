@@ -16,7 +16,7 @@ float4 _VertexProbeParams;
 half3 EvaluateDecalDynamicLighting(float3 positionWS, half3 normalWS, half4 shadowMask)
 {
     half3 outgoingRadiance = 0.0h;
-    uint lightsCount = (uint)(int)max(0.0, _AdditionalLightsCount.x);
+    uint lightsCount = (uint)(int)min(_AdditionalLightsCount.x, _AdditionalLightsCount.w);
 
     for (uint lightIndex = 0u; lightIndex < lightsCount; ++lightIndex)
     {

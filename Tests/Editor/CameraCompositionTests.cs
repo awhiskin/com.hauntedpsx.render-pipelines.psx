@@ -8,6 +8,152 @@ namespace HauntedPSX.RenderPipelines.PSX.Tests
 {
     public class CameraCompositionTests
     {
+        [Test]
+        public void SceneReflectionIsOptInAndClearsBetweenCameras()
+        {
+            if (SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null ||
+                !(GraphicsSettings.currentRenderPipeline is PSXRenderPipelineAsset))
+                Assert.Ignore("Requires a graphics device and an active HPSXRP asset.");
+
+            var panel = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            var target = new RenderTexture(128, 128, 24);
+            var pixel = new Texture2D(1, 1, TextureFormat.RGB24, false);
+            var profile = ScriptableObject.CreateInstance<VolumeProfile>();
+            var common = ScriptableObject.CreateInstance<VolumeProfile>();
+            var material = new Material(Shader.Find("PSX/PSXLit"));
+            var assigned = new Cubemap(1, TextureFormat.RGBA32, false);
+            var mask = new Texture2D(1, 1, TextureFormat.RGB24, false, true);
+            var scene = new Cubemap(1, TextureFormat.RGBA32, false);
+            var previous = RenderTexture.active;
+            bool asyncCompilation = ShaderUtil.allowAsyncCompilation;
+
+            Camera MakeCamera(int mask)
+            {
+                var camera = new GameObject("Reflection view").AddComponent<Camera>();
+                camera.transform.SetParent(panel.transform, false);
+                camera.transform.localPosition = Vector3.back * .5f;
+                camera.enabled = false;
+                camera.cullingMask = mask;
+                camera.targetTexture = target;
+                return camera;
+            }
+
+            Color Sample(Camera camera)
+            {
+                camera.Render();
+                RenderTexture.active = target;
+                pixel.ReadPixels(new Rect(64, 64, 1, 1), 0, 0);
+                RenderTexture.active = previous;
+                return pixel.GetPixel(0, 0);
+            }
+
+            try
+            {
+                ShaderUtil.allowAsyncCompilation = false;
+                panel.layer = 26;
+                panel.transform.position = Vector3.up * 900;
+                panel.GetComponent<Renderer>().sharedMaterial = material;
+                var quality = panel.AddComponent<Volume>();
+                quality.isGlobal = true;
+                quality.priority = 10000;
+                common.Add<QualityOverrideVolume>(true).isPSXQualityEnabled.value = true;
+                common.Add<CameraVolume>(true).aspectMode.value = CameraVolume.CameraAspectMode.Native;
+                common.Add<FogVolume>(true).isEnabled.value = false;
+                quality.sharedProfile = common;
+                var obj = new GameObject("Scene environment") { layer = 27 };
+                obj.transform.SetParent(panel.transform, false);
+                var volume = obj.AddComponent<Volume>();
+                volume.isGlobal = true;
+                volume.priority = 10000;
+                volume.sharedProfile = profile;
+                var environment = profile.Add<EnvironmentVolume>(true);
+                for (int face = 0; face < 6; ++face)
+                {
+                    assigned.SetPixel((CubemapFace)face, 0, 0, Color.red);
+                    // Scene RGB is independent of alpha.
+                    scene.SetPixel((CubemapFace)face, 0, 0, new Color(0, 1, 0, 0));
+                }
+                assigned.Apply();
+                scene.Apply();
+                environment.cubemap.value = scene;
+                environment.strength.value = .5f;
+                var first = MakeCamera((1 << 26) | (1 << 27));
+                var second = MakeCamera(1 << 26);
+                material.SetFloat("_Reflection", 1);
+                material.EnableKeyword("_REFLECTION_ON");
+                material.SetColor("_MainColor", Color.black);
+                material.SetTexture("_ReflectionCubemap", assigned);
+                var local = Sample(first);
+                Assert.Greater(local.r - local.g, .3f);
+                material.SetFloat("_UseSceneEnvironment", 1);
+                var shared = Sample(first);
+                Assert.Greater(shared.g - shared.r, .3f);
+                Assert.AreEqual(new Vector4(1, .5f, 0, 0), Shader.GetGlobalVector("_PSXEnvironmentParams"));
+                Assert.AreSame(scene, Shader.GetGlobalTexture("_PSXEnvironmentCube"));
+
+                // A midtone catches darkening from Multiply and Subtractive as well as brightening.
+                material.SetColor("_MainColor", Color.gray);
+                material.DisableKeyword("_REFLECTION_ON");
+                var original = Sample(first);
+                material.EnableKeyword("_REFLECTION_ON");
+                foreach (bool blackMask in new[] { true, false })
+                {
+                    material.SetTexture("_GlossMask", blackMask ? Texture2D.blackTexture : Texture2D.whiteTexture);
+                    material.SetFloat("_ReflectionStrength", blackMask ? 1 : 0);
+                    for (int mode = 0; mode <= 3; ++mode)
+                    {
+                        material.SetFloat("_ReflectionBlendMode", mode);
+                        Assert.AreEqual(original, Sample(first), $"Mode {mode} changed base, black mask = {blackMask}");
+                    }
+                }
+
+                // Serialized mode 3 must replace blue at full weight and ignore the red channel.
+                material.SetColor("_MainColor", Color.blue);
+                material.SetFloat("_ReflectionStrength", 1);
+                material.SetFloat("_ReflectionBlendMode", 3);
+                mask.SetPixel(0, 0, Color.red);
+                mask.Apply();
+                material.SetTexture("_GlossMask", mask);
+                var matte = Sample(first);
+                Assert.Greater(matte.b - matte.g, .3f);
+                mask.SetPixel(0, 0, Color.green);
+                mask.Apply();
+                var mirror = Sample(first);
+                Assert.Greater(mirror.g - mirror.b, .3f);
+                material.SetFloat("_ReflectionStrength", .5f);
+                var mixed = Sample(first);
+                Assert.Greater(mixed.b, mirror.b);
+                Assert.Greater(mixed.g, matte.g);
+                material.SetFloat("_ReflectionStrength", 1);
+                material.SetFloat("_ReflectionBlendMode", 2); // A black sample would erase the base.
+                Assert.AreEqual(matte, Sample(second));
+                Assert.AreEqual(Vector4.zero, Shader.GetGlobalVector("_PSXEnvironmentParams"));
+                Assert.AreNotSame(scene, Shader.GetGlobalTexture("_PSXEnvironmentCube"));
+                // The same camera must also pick up runtime changes, including a null override.
+                material.SetFloat("_ReflectionBlendMode", 3);
+                Assert.AreEqual(mirror, Sample(first));
+                environment.strength.value = 0;
+                Assert.AreEqual(matte, Sample(first));
+                Assert.AreEqual(Vector4.zero, Shader.GetGlobalVector("_PSXEnvironmentParams"));
+                environment.strength.value = 1;
+                environment.cubemap.value = assigned;
+                Assert.AreEqual(local, Sample(first));
+                environment.cubemap.value = null;
+                Assert.AreEqual(matte, Sample(first));
+                Assert.AreEqual(Vector4.zero, Shader.GetGlobalVector("_PSXEnvironmentParams"));
+                material.SetFloat("_UseSceneEnvironment", 0);
+                Assert.AreEqual(local, Sample(first));
+                Assert.AreSame(assigned, material.GetTexture("_ReflectionCubemap"));
+            }
+            finally
+            {
+                RenderTexture.active = previous;
+                ShaderUtil.allowAsyncCompilation = asyncCompilation;
+                foreach (var obj in new Object[] { panel, target, pixel, material, profile, common, assigned, scene, mask })
+                    Object.DestroyImmediate(obj);
+            }
+        }
+
         [TestCase(false, false, BlendMode.Zero)]
         [TestCase(false, true, BlendMode.Zero)]
         [TestCase(true, false, BlendMode.Zero)]

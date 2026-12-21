@@ -57,9 +57,35 @@ Turning off **Depth Buffer Enabled** uses back-to-front opaque sorting. Projecte
 
 Enable **Specular Highlights** on a material with dynamic lighting for a tinted Phong highlight. Higher **Highlight Power** narrows the highlight. Start with low **Highlight Strength** on bright lights. This adds a per-pixel light loop even on vertex-shaded objects. Custom scene lightmaps skip that loop.
 
-Enable **Reflection** and assign a cubemap. The existing **Reflection Map** tints the cubemap. **Reflection Strength** fades the blend, including Multiply, back to the original surface at zero.
+With **PSX Quality** enabled, turn on **Reflection** and assign a material cubemap, or turn on **Use Scene Environment** to sample the camera’s shared map. Switching back restores the stored material map. Existing materials keep their original behaviour.
+
+For a shared map, add **HauntedPS1 → EnvironmentVolume** to a global volume profile on a layer visible to the camera. Override **Cubemap** and assign a cube asset. Override **Strength** to scale the sampled RGB in working colour space. Cubemaps switch discretely, while strength blends across volumes. A missing map or zero strength skips scene reflection even for Multiply. Sky settings are independent. Local reflection probes are unsupported.
+
+The scene cubemap supplies RGB directly in working colour space. Use RGB data that needs no encoded HDR unpacking. Alpha is ignored. Material cubemaps retain their original alpha weighting and colour precision. For runtime switches in a player, include a material with Reflection enabled so the shader feature survives stripping.
+
+The existing **Reflection Map** tints the cubemap. **Reflection Strength** fades the blend, including Multiply, back to the original surface at zero.
+
+**Lerp** replaces the shaded surface with the tinted cubemap in proportion to Reflection Strength × green mask. A zero green channel preserves the surface and full weight shows the reflection alone. Mask out luminous texels to preserve their emission. Decals and fog follow the blend. The same four modes work with material and scene cubemaps.
 
 Both effects use **Gloss Mask (R/G)** with the base texture UVs. Import it with sRGB disabled. Paint red for highlights, green for reflections, yellow for both and black for matte areas. An empty mask gives both effects full coverage. Each effect has its own switch and both start off.
+
+## Dynamic spotlight cookies
+
+Enable dynamic lighting in the Lighting volume and assign a 2D mask to a spot light’s `Light.cookie`. Use a linear greyscale texture with opaque alpha or white RGB with an alpha mask. Red times alpha controls transmission. Clamp wrapping avoids seams when resizing. Clear the cookie for an ordinary beam.
+
+Each camera supports the first eight cookie spots in its packed light list. Additional spots shine unmasked. **Dynamic Lights Max Per Object Count** still limits all lights together, including directional and unmasked lights. It defaults to four. Set it to eight to let eight overlapping spots reach one object. A cookie shapes direct light inside the cone and casts no occlusion shadows.
+
+PSXLit and PSXTerrain evaluate masked beams per pixel even with vertex or object shading. Other lights retain their shading mode. The mask also affects PSXLit dynamic highlights, realtime local lights over custom bakes and lit decals. Baked illumination stays unchanged. Shader model 2 grass, legacy GLES and devices without basic GPU texture copies skip cookies.
+
+The pipeline lazily allocates a 512 × 256 linear RGBA8 atlas (512 KiB). Each mask is resampled to a bilinear 128 × 128 tile. Moving or rotating a light updates its projection without recopying the mask. Shared textures reuse tiles. Changes to `Texture.updateCount`, filtering or U/V wrapping invalidate cached copies. Render textures refresh once per camera using them. Share a render texture between lights when possible. Custom shader passes that call the shared lighting functions need `#pragma multi_compile _ _PSX_SPOT_COOKIES` in both vertex and fragment stages. The cookie shader variant adds one sampler. Cameras without eligible cookie lights use the variant without the sampler or extra fragment lighting loop.
+
+## Planar water
+
+Add **PSX Water** to a horizontal mesh with its pivot at the waterline. Assign a material from `Runtime/Material/Water`. Enable the camera volume’s depth buffer. Perspective and orthographic game cameras and Scene views render water. Overlay cameras skip it.
+
+The nearest eligible plane supplies the planar reflection. Other heights and distant surfaces use the scene environment or the material’s fallback colour. The pipeline retains up to four mirror sizes for split views, releases idle sizes and clears the cache on the next render after the last pool is disabled.
+
+Refraction needs basic render texture copies and a stored, single-sample depth buffer. Without these, water still writes depth and shows its deep tint, ripples and reflections. The pipeline skips the scene copies, shoreline fade and contact foam. **PSX Opaque MSAA** is opt-in per camera and resolves before water.
 
 ## PS2 framebuffer output
 

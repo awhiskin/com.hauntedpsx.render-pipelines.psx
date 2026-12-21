@@ -25,7 +25,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Editor
         }
 
         MaterialProperty bloomEmission;
-        MaterialProperty glossMask, specular, specularColor, specularStrength, specularPower, reflectionStrength;
+        MaterialProperty glossMask, specular, specularColor, specularStrength, specularPower, reflectionStrength, useSceneEnvironment;
 
         // collect properties from the material properties
         public override void FindProperties(MaterialProperty[] properties)
@@ -36,6 +36,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Editor
             specularColor = FindProperty("_SpecularColor", properties, false);
             specularStrength = FindProperty("_SpecularStrength", properties, false);
             specularPower = FindProperty("_SpecularPower", properties, false);
+            useSceneEnvironment = FindProperty("_UseSceneEnvironment", properties, false);
             reflectionStrength = FindProperty("_ReflectionStrength", properties, false);
             detailMapping = FindProperty("_DetailMapping", properties, false);
             detailTex = FindProperty("_DetailTex", properties, false);
@@ -90,7 +91,12 @@ namespace HauntedPSX.RenderPipelines.PSX.Editor
             DrawReflectionProperties(material);
             if (reflectionStrength != null)
                 using (new EditorGUI.DisabledScope(reflectionProp.floatValue == 0))
+                {
+                    if (useSceneEnvironment != null)
+                        materialEditor.ShaderProperty(useSceneEnvironment, new GUIContent("Use Scene Environment",
+                            "Sample EnvironmentVolume instead of the stored material cubemap. No scene map disables reflection."));
                     materialEditor.ShaderProperty(reflectionStrength, reflectionStrength.displayName);
+                }
             PSXMaterialUtils.DrawTileOffset(materialEditor, mainTexProp);
             DrawDiffuseDetail();
         }

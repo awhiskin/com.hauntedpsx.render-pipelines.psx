@@ -23,6 +23,7 @@
 #define PSX_REFLECTION_BLEND_MODE_ADDITIVE (0)
 #define PSX_REFLECTION_BLEND_MODE_SUBTRACTIVE (1)
 #define PSX_REFLECTION_BLEND_MODE_MULTIPLY (2)
+#define PSX_REFLECTION_BLEND_MODE_LERP (3)
 
 // Warning: These definitions must stay in sync with DrawDistanceOverrideMode enum.
 #define PSX_DRAW_DISTANCE_OVERRIDE_MODE_NONE (0)

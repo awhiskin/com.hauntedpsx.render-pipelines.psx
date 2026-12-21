@@ -30,6 +30,7 @@
         _SpecularColor("Highlight Tint", Color) = (1,1,1,1)
         _SpecularStrength("Highlight Strength", Range(0, 4)) = 0.35
         _SpecularPower("Highlight Power", Range(1, 128)) = 32
+        [ToggleUI] _UseSceneEnvironment("Use Scene Environment", Float) = 0
         _ReflectionStrength("Reflection Strength", Range(0, 1)) = 1
         _ReflectionCubemap("_ReflectionCubemap", Cube) = "black" {}
         _ReflectionTexture("_ReflectionTexture", 2D) = "white" {}
@@ -84,6 +85,7 @@
             #pragma prefer_hlslcc gles
             #pragma exclude_renderers d3d11_9x
             #pragma target 3.0
+            #pragma multi_compile _ _PSX_SPOT_COOKIES
 
             // -------------------------------------
             // Global Keywords (set by render pipeline)

@@ -287,7 +287,8 @@ half4 LitPassFragment(Varyings i, FRONT_FACE_TYPE cullFace : FRONT_FACE_SEMANTIC
         highlightStrength = _DynamicLightingMultiplier * _SpecularStrength;
 #endif
 #if defined(_REFLECTION_ON)
-    reflectionStrength = _ReflectionStrength;
+    bool useSceneEnvironment = _UseSceneEnvironment > 0.5f;
+    reflectionStrength = _ReflectionStrength * (useSceneEnvironment ? _PSXEnvironmentParams.x : 1.0f);
 #endif
     float2 glossMask = 0.0f;
     UNITY_BRANCH if (highlightStrength > 0.0f || reflectionStrength > 0.0f)
@@ -327,24 +328,29 @@ half4 LitPassFragment(Varyings i, FRONT_FACE_TYPE cullFace : FRONT_FACE_SEMANTIC
 
         float reflectionWeight = saturate(glossMask.g * reflectionStrength);
         float3 reflectionDirection = EvaluateReflectionDirectionMode(_ReflectionDirectionMode, R, normalWS, V);
-        float4 reflectionCubemap = SAMPLE_TEXTURECUBE(_ReflectionCubemap, sampler_ReflectionCubemap, reflectionDirection);
-        reflectionCubemap.rgb *= reflectionCubemap.a;
-        reflectionCubemap.rgb = ApplyPrecisionColorToColorSRGB(float4(reflectionCubemap.rgb, 0.0f), precisionColor, precisionColorInverse).rgb;
-        // TODO: Convert reflectionCubemap from SRGB to linear space, but only if an LDR texture was supplied...
-        // reflectionCubemap = SRGBToLinear(reflectionCubemap);
-        reflection *= reflectionCubemap.rgb;
+        UNITY_BRANCH if (useSceneEnvironment)
+        {
+            reflection *= SAMPLE_TEXTURECUBE(_PSXEnvironmentCube, sampler_PSXEnvironmentCube, reflectionDirection).rgb
+                * _PSXEnvironmentParams.y;
+        }
+        else
+        {
+            float4 reflectionCubemap = SAMPLE_TEXTURECUBE(_ReflectionCubemap, sampler_ReflectionCubemap, reflectionDirection);
+            reflectionCubemap.rgb *= reflectionCubemap.a;
+            reflection *= ApplyPrecisionColorToColorSRGB(float4(reflectionCubemap.rgb, 0.0f), precisionColor, precisionColorInverse).rgb;
+        }
 
-        if (_ReflectionBlendMode == 0)
+        if (_ReflectionBlendMode == PSX_REFLECTION_BLEND_MODE_ADDITIVE)
         {
             // Additive
             color.rgb += ApplyAlphaBlendTransformToEmission(reflection, color.a) * reflectionWeight;
         }
-        else if (_ReflectionBlendMode == 1)
+        else if (_ReflectionBlendMode == PSX_REFLECTION_BLEND_MODE_SUBTRACTIVE)
         {
             // Subtractive
             color.rgb = max(0.0f, color.rgb - ApplyAlphaBlendTransformToEmission(reflection, color.a) * reflectionWeight);
         }
-        else if (_ReflectionBlendMode == 2)
+        else if (_ReflectionBlendMode == PSX_REFLECTION_BLEND_MODE_MULTIPLY)
         {
             // Premultiplied colour already carries coverage. For a modulating
             // surface, fade the multiplier toward neutral white at zero alpha.
@@ -352,6 +358,12 @@ half4 LitPassFragment(Varyings i, FRONT_FACE_TYPE cullFace : FRONT_FACE_SEMANTIC
             reflectionWeight *= color.a;
 #endif
             color.rgb *= lerp(1.0f, reflection, reflectionWeight);
+        }
+        else if (_ReflectionBlendMode == PSX_REFLECTION_BLEND_MODE_LERP)
+        {
+            // Match the base surface's coverage, including neutral white for modulation.
+            float3 target = ApplyAlphaBlendTransformToColor(float4(reflection, color.a)).rgb;
+            color.rgb = lerp(color.rgb, target, reflectionWeight);
         }
     }
 #endif

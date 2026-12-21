@@ -1,0 +1,63 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!21 &2100000
+Material:
+  serializedVersion: 8
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_Name: Flowing
+  m_Shader: {fileID: 4800000, guid: d7c1362c1bf1746d39a0fc0e5ad5ff68, type: 3}
+  m_Parent: {fileID: 0}
+  m_ModifiedSerializedProperties: 0
+  m_ValidKeywords: []
+  m_InvalidKeywords: []
+  m_LightmapFlags: 4
+  m_EnableInstancingVariants: 0
+  m_DoubleSidedGI: 0
+  m_CustomRenderQueue: -1
+  stringTagMap: {}
+  disabledShaderPasses: []
+  m_LockedProperties:
+  m_SavedProperties:
+    serializedVersion: 3
+    m_TexEnvs:
+    - _ContactMasks:
+        m_Texture: {fileID: -7511862790346261040, guid: ab1df1b0f2d10447db5a5a161c25ac38, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _NormalMap:
+        m_Texture: {fileID: 0}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _Sequence:
+        m_Texture: {fileID: 6991284259476209206, guid: ab1df1b0f2d10447db5a5a161c25ac38, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    m_Ints: []
+    m_Floats:
+    - _Depth: 3.2
+    - _EdgeFoam: 0
+    - _EdgeWidth: 0.48
+    - _FPS: 8
+    - _MirrorPixels: 12
+    - _Pixels: 7
+    - _Procedural: 2
+    - _Reflectance: 0.14
+    - _Scale: 0.084
+    - _ScaleB: 0.16
+    - _Shore: 0.42
+    - _StartFrame: 0
+    - _TimeOffset: 0
+    - _Wake: 1
+    - _Waves: 0.23
+    m_Colors:
+    - _Fallback: {r: 0.46, g: 0.61, b: 0.68, a: 1}
+    - _Flow: {r: 0.005, g: -0.065, b: -0.018, a: -0.1}
+    - _Foam: {r: 0.82, g: 0.94, b: 0.96, a: 0.88}
+    - _ReflectTint: {r: 1, g: 1, b: 1, a: 1}
+    - _RefractTint: {r: 0.79, g: 0.96, b: 0.94, a: 1}
+    - _Tint: {r: 0.045, g: 0.21, b: 0.225, a: 1}
+  m_BuildTextureStacks: []
+  m_AllowLocking: 1
