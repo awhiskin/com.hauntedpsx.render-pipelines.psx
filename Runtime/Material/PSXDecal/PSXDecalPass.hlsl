@@ -44,7 +44,7 @@ float _PSXDecalNormalFadeAngle;
 float4 _PSXDecalAlphaClippingScaleBiasMinMax;
 float _PSXDecalEdgeFadeWidth;
 float _PSXDecalOpacity;
-float4 _PSXDecalShadowMap; // xy = dimensions (zero for colour decals), z = normalized bias
+float4 _PSXDecalShadowMap; // xy = dimensions (zero for colour decals), z = caster bias, w = receiver tolerance
 
 // Compare before filtering so an empty neighbour cannot pull the caster behind the receiver.
 float ShadowCoverage(float2 uv, float receiver)
@@ -53,12 +53,13 @@ float ShadowCoverage(float2 uv, float receiver)
     int2 lo = int2(floor(texel));
     int2 hi = min(lo + 1, int2(_PSXDecalShadowMap.xy) - 1);
     lo = max(lo, 0);
-    float4 depths = float4(
-        LOAD_TEXTURE2D(_PSXDecalTexture, lo).r,
-        LOAD_TEXTURE2D(_PSXDecalTexture, int2(hi.x, lo.y)).r,
-        LOAD_TEXTURE2D(_PSXDecalTexture, int2(lo.x, hi.y)).r,
-        LOAD_TEXTURE2D(_PSXDecalTexture, hi).r);
-    float4 covered = depths > (receiver + _PSXDecalShadowMap.z);
+    float2 a = LOAD_TEXTURE2D(_PSXDecalTexture, lo).rg;
+    float2 b = LOAD_TEXTURE2D(_PSXDecalTexture, int2(hi.x, lo.y)).rg;
+    float2 c = LOAD_TEXTURE2D(_PSXDecalTexture, int2(lo.x, hi.y)).rg;
+    float2 d = LOAD_TEXTURE2D(_PSXDecalTexture, hi).rg;
+    float4 covered = float4(a.r, b.r, c.r, d.r) > (receiver + _PSXDecalShadowMap.z);
+    // Allow neighbouring samples on a slope, but reject surfaces behind the first receiver.
+    covered *= float4(a.g, b.g, c.g, d.g) <= (receiver + _PSXDecalShadowMap.w);
     float2 f = frac(texel);
     float2 rows = lerp(covered.xz, covered.yw, f.x);
     return lerp(rows.x, rows.y, f.y);

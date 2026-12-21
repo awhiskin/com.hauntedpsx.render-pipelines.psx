@@ -256,7 +256,8 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
             m_PropertyBlock.SetMatrix(PSXShaderIDs._PSXDecalWorldToDecal, GetWorldToDecalMatrix());
             m_PropertyBlock.SetTexture(PSXShaderIDs._PSXDecalTexture, decalTexture != null ? decalTexture : Texture2D.whiteTexture);
             m_PropertyBlock.SetVector(s_ShadowMapID, useShadowMap && decalTexture != null
-                ? new Vector4(decalTexture.width, decalTexture.height, Mathf.Max(0f, shadowBias) / Mathf.Max(projectionDepth, 1e-5f), 0f)
+                ? new Vector4(decalTexture.width, decalTexture.height, Mathf.Max(0f, shadowBias) / Mathf.Max(projectionDepth, 1e-5f),
+                    0.2f / Mathf.Max(projectionDepth, 1e-5f))
                 : Vector4.zero);
             m_PropertyBlock.SetColor(PSXShaderIDs._PSXDecalColor, color);
             m_PropertyBlock.SetFloat(PSXShaderIDs._PSXDecalNormalFadeAngle, angleFade);
