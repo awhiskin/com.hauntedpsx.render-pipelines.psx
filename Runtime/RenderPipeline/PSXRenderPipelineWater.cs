@@ -8,6 +8,13 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
     {
         readonly List<PSXWater> visibleWater = new List<PSXWater>();
         readonly Plane[] waterPlanes = new Plane[6];
+        static readonly int RiverMotion = Shader.PropertyToID("_RiverMotion");
+        static readonly int RiverPulseCount = Shader.PropertyToID("_RiverPulseCount");
+        static readonly int RiverPulses = Shader.PropertyToID("_RiverPulses");
+        static readonly int RiverA = Shader.PropertyToID("_RiverA");
+        static readonly int RiverB = Shader.PropertyToID("_RiverB");
+        static readonly int RiverC = Shader.PropertyToID("_RiverC");
+        static readonly int RiverStamp = Shader.PropertyToID("_RiverStamp");
         static readonly int WaterColor = Shader.PropertyToID("_PSXWaterColor");
         static readonly int WaterRefraction = Shader.PropertyToID("_PSXWaterRefraction");
         static readonly int WaterDepth = Shader.PropertyToID("_PSXWaterDepth");
@@ -39,7 +46,10 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
 
         void TrimWaterTargets()
         {
-            while (mirrorTargets.Count > 0 && (PSXWater.Active.Count == 0 ||
+            // A sky-only pool cannot reuse a planar target left by another surface.
+            bool keepMirrors = mirrorTargets.Count > 0 && PSXWater.Active.Exists(
+                water => water.reflection != PSXWater.Resolution.Environment && !water.UsesDepthBlend);
+            while (mirrorTargets.Count > 0 && (!keepMirrors ||
                 frameCount - mirrorTargets[0].frame > MaxMirrorTargets))
                 ReleaseOldestMirror();
             if (mirrorTargets.Count == 0 && mirrorCamera)
@@ -63,8 +73,10 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
             if (mirrorTargets.Count == MaxMirrorTargets) ReleaseOldestMirror();
             var texture = new RenderTexture(width, height, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.Linear)
             {
-                hideFlags = HideFlags.HideAndDontSave, name = "PSX Water Mirror",
-                filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp
+                hideFlags = HideFlags.HideAndDontSave,
+                name = "PSX Water Mirror",
+                filterMode = FilterMode.Point,
+                wrapMode = TextureWrapMode.Clamp
             };
             if (!texture.Create())
             {
@@ -124,6 +136,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
             {
                 if (!water.Visible(camera, waterPlanes)) continue;
                 visibleWater.Add(water);
+                if (water.UsesDepthBlend) continue;
                 float distance = water.MirrorDistance(camera);
                 if (distance < nearest && distance < water.reflectionDistance)
                 {
@@ -189,22 +202,58 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
             return primary;
         }
 
+        static readonly int HasWaterDepth = Shader.PropertyToID("_HasWaterDepth");
+
+        // The trail buffer becomes a top-down stamp map when waves are enabled.
+        // Sampling it by world XZ keeps even large rings on the displaced triangles.
+        static void BindSwell(CommandBuffer cmd, PSXWater pool, bool spray = false)
+        {
+            float height = pool.Amplitude;
+            cmd.SetGlobalVector(RiverMotion, new Vector4(height, pool.WaveTime, pool.impactHeight, 0));
+            if (height <= 0) return;
+            int count = pool.PreparePulses();
+            cmd.SetGlobalInt(RiverPulseCount, count);
+            if (count > 0) cmd.SetGlobalVectorArray(RiverPulses, pool.pulses);
+            cmd.SetGlobalVector(RiverA, PSXWater.SwellA);
+            cmd.SetGlobalVector(RiverB, PSXWater.SwellB);
+            cmd.SetGlobalVector(RiverC, PSXWater.SwellC);
+            if (spray || pool.TrailCount == 0) return;
+            var bounds = new Bounds();
+            for (int j = 0; j < pool.TrailCount; j++)
+            {
+                var line = pool.trails[2 * j];
+                var data = pool.trails[2 * j + 1];
+                float margin = data.y + 4;
+                var lo = new Vector3(Mathf.Min(line.x, line.z) - margin, Mathf.Min(line.y, line.w) - margin, 0);
+                var hi = new Vector3(Mathf.Max(line.x, line.z) + margin, Mathf.Max(line.y, line.w) + margin, 0);
+                if (j == 0) bounds.SetMinMax(lo, hi);
+                else { bounds.Encapsulate(lo); bounds.Encapsulate(hi); }
+            }
+            cmd.SetGlobalVector(RiverStamp, new Vector4(bounds.min.x, bounds.min.y, 1 / bounds.size.x, 1 / bounds.size.y));
+        }
+
         void DrawWater(ScriptableRenderContext context, PSXWater primary, RTHandle color, RTHandle depth, int width, int height)
         {
             if (depth == null || !depth.rt) return;
             var cmd = CommandBufferPool.Get("PSX Water");
-            bool refract = SupportsWaterCopies(SystemInfo.copyTextureSupport, depth.rt);
+            bool hasDepth = SupportsWaterCopies(SystemInfo.copyTextureSupport, depth.rt);
+            bool refract = false;
+            foreach (var pool in visibleWater)
+                if (!pool.UsesDepthBlend) { refract = hasDepth; break; }
+            cmd.SetGlobalFloat(HasWaterDepth, hasDepth ? 1 : 0);
             cmd.SetGlobalFloat(WaterRefraction, refract ? 1 : 0);
             if (refract)
-            {
                 CopySceneColor(cmd, color, WaterColor, width, height);
+            else
+                cmd.SetGlobalTexture(WaterColor, Texture2D.blackTexture);
+            if (hasDepth)
+            {
                 // Depth-only copies must include unused RTHandle padding.
                 cmd.GetTemporaryRT(WaterDepth, depth.rt.descriptor, FilterMode.Point);
                 cmd.CopyTexture(depth.rt, WaterDepth);
             }
             else
             {
-                cmd.SetGlobalTexture(WaterColor, Texture2D.blackTexture);
                 cmd.SetGlobalTexture(WaterDepth, Texture2D.blackTexture);
             }
             BindRasterTarget(cmd, color, depth);
@@ -218,6 +267,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                 var material = water.Target.sharedMaterial;
                 var sequence = material.GetTexture(Sequence) as Texture2DArray;
                 cmd.SetGlobalFloat(WaterFrames, sequence ? sequence.depth : 0);
+                BindSwell(cmd, water);
                 cmd.SetGlobalInt(ImpactCount, water.ImpactCount);
                 if (water.ImpactCount > 0) cmd.SetGlobalVectorArray(WaterImpacts, water.impacts);
                 int trailPass = water.TrailCount > 0 ? material.FindPass("PSXWaterTrail") : -1;
@@ -250,6 +300,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                 var material = water.Target.sharedMaterial;
                 int pass = material.FindPass("PSXWaterSpray");
                 if (pass < 0) continue;
+                BindSwell(cmd, water, spray: true);
                 cmd.SetGlobalInt(ImpactCount, water.ImpactCount);
                 if (water.ImpactCount > 0) cmd.SetGlobalVectorArray(WaterImpacts, water.impacts);
                 if (water.TrailCount > 0) cmd.SetGlobalVectorArray(TrailData, water.trails);
@@ -259,11 +310,8 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
             }
             cmd.SetGlobalInt(ImpactCount, 0);
             cmd.SetGlobalTexture(WaterMirror, Texture2D.blackTexture);
-            if (refract)
-            {
-                cmd.ReleaseTemporaryRT(WaterDepth);
-                cmd.ReleaseTemporaryRT(WaterColor);
-            }
+            if (hasDepth) cmd.ReleaseTemporaryRT(WaterDepth);
+            if (refract) cmd.ReleaseTemporaryRT(WaterColor);
             context.ExecuteCommandBuffer(cmd);
             CommandBufferPool.Release(cmd);
         }

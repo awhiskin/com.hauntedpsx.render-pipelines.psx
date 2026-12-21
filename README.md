@@ -79,9 +79,9 @@ PSXLit and PSXTerrain evaluate masked beams per pixel even with vertex or object
 
 The pipeline lazily allocates a 512 × 256 linear RGBA8 atlas (512 KiB). Each mask is resampled to a bilinear 128 × 128 tile. Moving or rotating a light updates its projection without recopying the mask. Shared textures reuse tiles. Changes to `Texture.updateCount`, filtering or U/V wrapping invalidate cached copies. Render textures refresh once per camera using them. Share a render texture between lights when possible. Custom shader passes that call the shared lighting functions need `#pragma multi_compile _ _PSX_SPOT_COOKIES` in both vertex and fragment stages. The cookie shader variant adds one sampler. Cameras without eligible cookie lights use the variant without the sampler or extra fragment lighting loop.
 
-## Planar water
+## Water
 
-Add **PSX Water** to a horizontal mesh with its pivot at the waterline. Assign a material from `Runtime/Material/Water`. Enable the camera volume’s depth buffer. Perspective and orthographic game cameras and Scene views render water. Overlay cameras skip it.
+Add **PSX Water** to a horizontal mesh with its pivot at the waterline. Use a planar preset from `Runtime/Material/Water` or a **HauntedPSX/Classic Water** material. Enable the camera volume’s depth buffer. Perspective and orthographic game cameras and Scene views render water. Overlay cameras skip it.
 
 Attach **PSX Water Interactor** to a moving foot or prop. Assign a surface, or enable **Find Surface** to track the nearest active water plane whose horizontal bounds contain the contact point. Set **Vertical Offset** from the pivot to the sole in world metres. Crossing the surface creates an impact. Moving below it leaves a wake until **Interaction Depth** is reached. Call `ResetContact()` when teleporting to discard the previous position.
 
@@ -89,7 +89,15 @@ For projectiles, pass each resolved travel segment to `PSXWater.TraceSplash(from
 
 For missiles that detonate on entry, call `PSXWater.TryFindEntry(from, to, out point)` with the nose path clipped to the nearest solid hit. It returns the first downward crossing without emitting spray. Call `PSXWater.BlastSplash(center, radius, obstructionMask)` once per explosion. The plume scales with the blast radius remaining at the surface. The mask is optional and blocks splashes through solid cover. The return value is the largest fraction of the radius reaching past an exposed water surface (zero for no splash, one at the waterline). These queries use the rectangular footprint of each active water mesh.
 
-The nearest eligible plane supplies the planar reflection. Other heights and distant surfaces use the scene environment or the material’s fallback colour. The pipeline retains up to four mirror sizes for split views, releases idle sizes and clears the cache on the next render after the last pool is disabled.
+### Classic water
+
+Use a subdivided horizontal grid with bounds that include the vertical displacement. Set **Static sky** to the scene skybox and assign the normal sequence and contact masks from Flowing. The Classic shader blends directly with the opaque scene using a depth copy. It skips mirror rendering and screen refraction. Without depth copies it falls back to fixed transmission before applying the viewing angle, glints and foam.
+
+**Swell Height** sets the maximum combined amplitude of three travelling waves. With swells enabled, **Impact Height** limits additional displacement from splashes and projectile or foot rings. Wakes are projected in world space. `PSXWater.HeightAt(point)` evaluates the continuous surface at world XZ. Narrow crests can fall between mesh vertices. The material's two X spans and deck Z settings control shaded water independently of sky intensity. Leave both spans zero for open water.
+
+### Planar water
+
+The nearest eligible plane supplies the planar reflection. Other heights and distant surfaces use the scene environment or the material’s fallback colour. The pipeline retains up to four mirror sizes for split views, releases idle sizes and clears the cache on the next render after the last planar pool is disabled.
 
 Refraction needs basic render texture copies and a stored, single-sample depth buffer. Without these, water still writes depth and shows its deep tint, ripples and reflections. The pipeline skips the scene copies, shoreline fade and contact foam. **PSX Opaque MSAA** is opt-in per camera and resolves before water.
 

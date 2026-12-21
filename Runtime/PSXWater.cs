@@ -12,6 +12,79 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
         public Resolution reflection = Resolution.Half;
         [Min(0)] public float reflectionDistance = 120f;
 
+        [Header("Classic water displacement (metres)")]
+        [Range(0, .35f)] public float swellHeight;
+        [Range(0, .2f)] public float impactHeight;
+        // xz origin, moving front radius and signed crest height, in metres.
+        internal readonly Vector4[] pulses = new Vector4[16];
+        int pulseCount;
+        bool pulsesDirty = true;
+        float lastImpactHeight;
+        internal int PreparePulses()
+        {
+            if (impactHeight <= 0) return 0;
+            if (!pulsesDirty && lastImpactHeight == impactHeight) return pulseCount;
+            pulseCount = 0;
+            pulsesDirty = false;
+            lastImpactHeight = impactHeight;
+            // Large plumes have a reserved budget independent of rapid fire.
+            for (int i = 0; i < ImpactCount; i++)
+            {
+                var h = impacts[i];
+                float size = Mathf.Abs(h.w), age = h.z;
+                float radius = .22f * size + age * (1.6f + size);
+                float strength = Mathf.Min(1, size * .36f) * Mathf.Min(1, age * 9) * (1 - age * .5f);
+                pulses[pulseCount++] = new Vector4(h.x, h.y, radius, impactHeight * strength);
+            }
+            for (int i = TrailCount - 1; i >= 0 && pulseCount < pulses.Length; i--)
+            {
+                var data = trails[2 * i + 1];
+                if (data.w <= 0) continue;
+                var origin = trails[2 * i];
+                float radius = .82f * (data.y + data.x * 2.2f);
+                float strength = .23f * data.z * Mathf.Min(1, data.x * 12) * (1 - data.x / 1.4f);
+                pulses[pulseCount++] = new Vector4(origin.x, origin.y, radius, impactHeight * strength);
+            }
+            return pulseCount;
+        }
+
+        float RippleOffset(Vector3 p)
+        {
+            float offset = 0;
+            int count = PreparePulses();
+            for (int i = 0; i < count; i++)
+            {
+                var h = pulses[i];
+                float x = p.x - h.x, z = p.z - h.y;
+                float q = (Mathf.Sqrt(x * x + z * z) - h.z) / 1.65f;
+                float e = 1 - q * q;
+                if (e > 0) offset += h.w * e * e * (1 - 6 * q * q);
+            }
+            return Mathf.Clamp(offset, -impactHeight, impactHeight);
+        }
+
+        // Angular wave vector in radians/metre, angular speed, and fraction of total amplitude.
+        internal static readonly Vector4 SwellA = new(.22f, .54f, -1.22f, .56f);
+        internal static readonly Vector4 SwellB = new(-.77f, .36f, -1.65f, .29f);
+        internal static readonly Vector4 SwellC = new(.41f, -.12f, -.88f, .15f);
+        internal bool UsesDepthBlend => Target && Target.sharedMaterial &&
+            Target.sharedMaterial.GetTag("WaterOptics", false) == "DepthBlend";
+        internal float Amplitude => swellHeight > 0 && UsesDepthBlend ? swellHeight : 0;
+        internal float WaveTime => Application.isPlaying ? Time.timeSinceLevelLoad : Time.realtimeSinceStartup;
+
+        static float Offset(Vector3 p, float time, Vector4 k) =>
+            k.w * Mathf.Sin(p.x * k.x + p.z * k.y + time * k.z);
+
+        float Sample(Vector3 p, float t, float amplitude)
+        {
+            if (amplitude <= 0) return Height;
+            float swell = Offset(p, t, SwellA) + Offset(p, t, SwellB) + Offset(p, t, SwellC);
+            return Height + amplitude * swell + RippleOffset(p);
+        }
+
+        /// <summary>Water height in world space at the supplied XZ, including active impacts.</summary>
+        public float HeightAt(Vector3 p) => swellHeight > 0 ? Sample(p, WaveTime, Amplitude) : Height;
+
         internal static readonly List<PSXWater> Active = new List<PSXWater>();
         internal MeshRenderer Target { get; private set; }
         internal float Height => transform.position.y;
@@ -44,6 +117,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
 
         internal void Trail(Vector3 from, Vector3 to, float radius, float strength, Stamp stamp)
         {
+            pulsesDirty = true;
             if (TrailCount * 2 == trails.Length)
             {
                 System.Array.Copy(trails, 2, trails, 0, trails.Length - 2);
@@ -57,22 +131,59 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
         void OnDisable()
         {
             Active.Remove(this);
+            pulsesDirty = true;
             ImpactCount = TrailCount = 0;
         }
 
         public static bool IsSubmerged(Vector3 point)
         {
             foreach (var pool in Active)
-                if (point.y < pool.Height && pool.Contains(point)) return true;
+                if (point.y < pool.HeightAt(point) && pool.Contains(point)) return true;
             return false;
         }
 
-        bool Crosses(Vector3 from, Vector3 to, out Vector3 hit)
+        bool Crosses(Vector3 from, Vector3 to, out Vector3 hit, bool entryOnly = false)
         {
             hit = default;
+            float amplitude = Amplitude;
+            if (amplitude > 0)
+            {
+                if (Mathf.Min(from.y, to.y) > Height + amplitude + impactHeight ||
+                    Mathf.Max(from.y, to.y) < Height - amplitude - impactHeight) return false;
+                float time = WaveTime;
+                // A near-horizontal trace can cross a crest even with both ends dry.
+                var span = to - from;
+                int steps = Mathf.Max(1, Mathf.CeilToInt(new Vector2(span.x, span.z).magnitude * 2));
+                float Gap(float u)
+                {
+                    var p = from + span * u;
+                    return p.y - Sample(p, time, amplitude);
+                }
+                float prev = Gap(0);
+                for (int i = 1; i <= steps; i++)
+                {
+                    float hi = (float)i / steps, next = Gap(hi);
+                    bool down = prev > 0 && next <= 0;
+                    if (down || (!entryOnly && prev < 0 && next >= 0))
+                    {
+                        float lo = (float)(i - 1) / steps;
+                        for (int j = 0; j < 16; j++)
+                        {
+                            float mid = (lo + hi) * .5f;
+                            if (down ? Gap(mid) > 0 : Gap(mid) < 0) lo = mid;
+                            else hi = mid;
+                        }
+                        hit = from + span * hi;
+                        hit.y = Sample(hit, time, amplitude);
+                        if (Contains(hit)) return true;
+                    }
+                    prev = next;
+                }
+                return false;
+            }
             float height = Height;
             // Include the end but not the start so adjacent steps share a single hit.
-            if (from.y == to.y) return false;
+            if (from.y == to.y || (entryOnly && from.y < to.y)) return false;
             float t = (height - from.y) / (to.y - from.y);
             if (t <= 0 || t > 1) return false;
             hit = Vector3.LerpUnclamped(from, to, t);
@@ -84,11 +195,11 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
         public static bool TryFindEntry(Vector3 from, Vector3 to, out Vector3 point)
         {
             point = default;
-            if (from.y <= to.y) return false;
             bool found = false;
             foreach (var pool in Active)
             {
-                if (!pool.Crosses(from, to, out var hit) || (found && hit.y <= point.y)) continue;
+                if (!pool.Crosses(from, to, out var hit, entryOnly: true)) continue;
+                if (found && (hit - from).sqrMagnitude >= (point - from).sqrMagnitude) continue;
                 point = hit;
                 found = true;
             }
@@ -98,7 +209,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
         /// <summary>Spray and rings where a resolved flight segment crosses water, in either direction.</summary>
         public static void TraceSplash(Vector3 from, Vector3 to, float radius)
         {
-            if (Active.Count == 0 || radius <= 0 || from.y == to.y) return;
+            if (Active.Count == 0 || radius <= 0) return;
             foreach (var pool in Active)
             {
                 if (!pool.Crosses(from, to, out var hit)) continue;
@@ -116,13 +227,13 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
             float overlap = 0;
             foreach (var pool in Active)
             {
-                if (Mathf.Abs(center.y - pool.Height) >= radius || !pool.Target || !pool.Target.enabled) continue;
+                if (Mathf.Abs(center.y - pool.Height) >= radius + pool.Amplitude + pool.impactHeight || !pool.Target || !pool.Target.enabled) continue;
                 var local = pool.transform.InverseTransformPoint(center);
                 var bounds = pool.Target.localBounds;
                 local.x = Mathf.Clamp(local.x, bounds.min.x, bounds.max.x);
                 local.z = Mathf.Clamp(local.z, bounds.min.z, bounds.max.z);
                 var hit = pool.transform.TransformPoint(local);
-                hit.y = pool.Height;
+                hit.y = pool.HeightAt(hit);
                 float distance = Vector3.Distance(center, hit);
                 if (distance >= radius) continue;
                 if (obstructionMask != 0 && distance > 0.02f)
@@ -160,6 +271,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
 
         void AddImpact(Vector3 hit, float scale)
         {
+            pulsesDirty = true;
             if (ImpactCount == impacts.Length)
             {
                 System.Array.Copy(impacts, 1, impacts, 0, impacts.Length - 1);
@@ -172,6 +284,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
 
         public void AdvanceSplashes(float seconds)
         {
+            pulsesDirty = true;
             int retained = 0;
             for (int i = 0; i < ImpactCount; ++i)
             {
@@ -194,7 +307,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
         }
 
         internal bool Visible(Camera camera, Plane[] planes) =>
-            camera.transform.position.y > Height && (camera.cullingMask & (1 << gameObject.layer)) != 0 &&
+            camera.transform.position.y > HeightAt(camera.transform.position) && (camera.cullingMask & (1 << gameObject.layer)) != 0 &&
             Target && Target.enabled && !Target.forceRenderingOff && Target.sharedMaterial &&
             Target.sharedMaterial.FindPass("PSXWater") >= 0 && GeometryUtility.TestPlanesAABB(planes, Target.bounds);
 

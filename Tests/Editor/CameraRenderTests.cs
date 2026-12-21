@@ -278,6 +278,10 @@ namespace HauntedPSX.RenderPipelines.PSX.Tests
                 surface.reflection = resolution;
                 all.Render();
                 Assert.AreSame(initial, pipeline.WaterMirrorTexture, "Mirror texture was reallocated");
+                // An active sky-only surface must not keep another pool's mirror alive.
+                var skyPool = new GameObject("Sky-only water");
+                skyPool.transform.SetParent(root.transform, false);
+                skyPool.AddComponent<PSXWater>().reflection = PSXWater.Resolution.Environment;
                 surface.enabled = false;
                 all.Render();
                 Assert.IsFalse(initial && initial.IsCreated(), "Disabled water retained its mirror allocation");

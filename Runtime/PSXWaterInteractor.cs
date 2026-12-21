@@ -27,6 +27,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
         Vector3 exitPoint;
         float exitSpeed;
         Vector3 previous;
+        float previousHeight;
         bool armed;
 
         public void ResetContact() => tracked = null;
@@ -39,7 +40,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
             float distance = float.PositiveInfinity;
             foreach (var pool in PSXWater.Active)
             {
-                float d = Mathf.Abs(point.y - pool.Height);
+                float d = Mathf.Abs(point.y - pool.HeightAt(point));
                 if (d >= distance || !pool.Contains(point)) continue;
                 nearest = pool;
                 distance = d;
@@ -63,7 +64,9 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                 return false;
             }
 
-            float height = surface.Height;
+            float height = surface.HeightAt(point);
+            float startHeight = previousHeight;
+            previousHeight = height;
             var start = previous;
             previous = point;
             if (tracked != surface || deltaTime <= 0)
@@ -76,14 +79,14 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                 return false;
             }
 
-            TrackSurface(point, start, height, deltaTime);
+            TrackSurface(point, start, height, startHeight, deltaTime);
             // Keep the crossing point until the probe actually clears the jitter band.
             if (point.y <= height) exitSpeed = 0;
-            if (entered && start.y <= height && point.y > height)
+            if (entered && start.y <= startHeight && point.y > height)
             {
                 entered = false;
-                float rise = point.y - start.y;
-                exitPoint = Vector3.Lerp(start, point, (height - start.y) / rise);
+                float rise = (point.y - height) - (start.y - startHeight);
+                exitPoint = Vector3.Lerp(start, point, (startHeight - start.y) / rise);
                 exitSpeed = rise / deltaTime;
             }
             if (point.y > height + rearmHeight)
@@ -93,18 +96,18 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                     surface.TrySplash(exitPoint, exitSpeed * exitStrength, radius);
                 exitSpeed = 0;
             }
-            if (!armed || point.y > height || start.y <= height) return false;
+            if (!armed || point.y > height || start.y <= startHeight) return false;
             armed = false;
-            float descent = start.y - point.y;
+            float descent = (start.y - startHeight) - (point.y - height);
             float speed = descent / deltaTime;
             if (speed < minimumSpeed) return false;
             // A fast mover can cross the whole pool between samples.
-            var hit = Vector3.Lerp(start, point, (start.y - height) / descent);
+            var hit = Vector3.Lerp(start, point, (start.y - startHeight) / descent);
             entered = surface.TrySplash(hit, speed, radius);
             return entered;
         }
 
-        void TrackSurface(Vector3 point, Vector3 start, float height, float dt)
+        void TrackSurface(Vector3 point, Vector3 start, float height, float startHeight, float dt)
         {
             float depth = height - point.y;
             bool contact = interactionDepth > 0 && depth >= 0 && depth < interactionDepth &&
@@ -121,7 +124,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
             }
             if (!inContact)
             {
-                anchor = surface.Contains(start) && start.y <= height && start.y > height - interactionDepth
+                anchor = surface.Contains(start) && start.y <= startHeight && start.y > startHeight - interactionDepth
                     ? start : point;
                 inContact = true;
                 elapsed = 0;

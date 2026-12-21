@@ -33,6 +33,7 @@ Shader "HauntedPSX/Planar Water"
     SubShader
     {
         HLSLINCLUDE
+            #include "RiverMotion.hlsl"
             #include "Packages/com.hauntedpsx.render-pipelines.psx/Runtime/ShaderLibrary/ShaderFunctions.hlsl"
             #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Packing.hlsl"
 
@@ -259,7 +260,8 @@ Shader "HauntedPSX/Planar Water"
                         if (rise < 0) return drop;
                         float2 centre = lerp(path.xy, path.zw, hash.x) +
                             side * (info.y * 0.46 + t * (1.8 + hash.z * 3.2) * strength);
-                        float3 view = TransformWorldToView(float3(centre.x, _PSXWaterHeight + rise, centre.y));
+                        float baseY = _PSXWaterHeight + RiverWave(lerp(path.xy,path.zw,hash.x), t).x;
+                        float3 view = TransformWorldToView(float3(centre.x, baseY + rise, centre.y));
                         drop.uv = Corner(vertex);
                         view.xy += drop.uv * float2(0.095, 0.18) * (0.32 + hash.x) * strength;
                         drop.position = mul(UNITY_MATRIX_P, float4(view, 1));
@@ -312,7 +314,8 @@ Shader "HauntedPSX/Planar Water"
                     centre = lerp(hit.xy, centre, spread);
                     halfSize.x *= sheet ? 1.55 : 1;
                 }
-                float3 world = float3(centre.x, _PSXWaterHeight + (sheet ? y * 0.55 : y), centre.y);
+                float originY = _PSXWaterHeight + RiverWave(sheet ? centre : hit.xy, sheet ? 0 : hit.z).x;
+                float3 world = float3(centre.x, originY + (sheet ? y * 0.55 : y), centre.y);
                 float2 uv = Corner(vertex);
                 float3 view = TransformWorldToView(world);
                 if (sheet)
@@ -370,7 +373,15 @@ Shader "HauntedPSX/Planar Water"
                 float2 uv = Corner(vertex);
                 float2 centreXZ = (path.xy + path.zw) * 0.5 + axis * uv.y * halfLength + side * uv.x * width;
                 Trail o;
-                o.position = TransformWorldToHClip(float3(centreXZ.x, _PSXWaterHeight, centreXZ.y));
+                if (_RiverMotion.x > 0)
+                {
+                    float2 clipXY = StampUV(centreXZ) * 2 - 1;
+                    #if UNITY_UV_STARTS_AT_TOP
+                        clipXY.y *= -1;
+                    #endif
+                    o.position = float4(clipXY,.5,1);
+                }
+                else o.position = TransformWorldToHClip(float3(centreXZ.x, _PSXWaterHeight, centreXZ.y));
                 o.uv = uv;
                 o.side = side;
                 o.weight = float2(data.z * (1 - age), ring ? 1 : 0);

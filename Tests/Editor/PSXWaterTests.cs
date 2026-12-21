@@ -57,6 +57,43 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting.Tests
         }
 
         [Test]
+        public void BlastCrestInterceptsALevelTraceThenSettles()
+        {
+            var plane = GameObject.CreatePrimitive(PrimitiveType.Plane);
+            var material = new Material(Shader.Find("HauntedPSX/Classic Water"));
+            try
+            {
+                plane.GetComponent<Renderer>().sharedMaterial = material;
+                var pool = plane.AddComponent<PSXWater>();
+                var origin = plane.transform.position = Vector3.up * 500;
+                // Keep the background swell below the trace for every phase.
+                pool.swellHeight = .001f;
+                pool.impactHeight = .18f;
+                var start = origin + Vector3.up * .04f;
+                var end = start + Vector3.right * 4;
+                Assert.IsFalse(PSXWater.TryFindEntry(start, end, out _));
+                Assert.Greater(PSXWater.BlastSplash(origin, 3), 0);
+                pool.AdvanceSplashes(.25f);
+                Assert.IsFalse(PSXWater.IsSubmerged(start));
+                Assert.IsFalse(PSXWater.IsSubmerged(end));
+                Assert.IsTrue(PSXWater.TryFindEntry(start, end, out var entry),
+                    "A rising crest between dry endpoints must intercept a level shot");
+                Assert.That(entry.y, Is.EqualTo(start.y).Within(.002f));
+                Assert.IsTrue(PSXWater.IsSubmerged(entry - Vector3.up * .01f));
+                int trails = pool.TrailCount;
+                PSXWater.TraceSplash(start, end, .1f);
+                Assert.Greater(pool.TrailCount, trails);
+                pool.AdvanceSplashes(10);
+                Assert.IsFalse(PSXWater.TryFindEntry(start, end, out _));
+            }
+            finally
+            {
+                Object.DestroyImmediate(plane);
+                Object.DestroyImmediate(material);
+            }
+        }
+
+        [Test]
         public void EntryUsesSweptContactAndRearmsOnlyAfterLeavingWater()
         {
             var plane = GameObject.CreatePrimitive(PrimitiveType.Plane);
