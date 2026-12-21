@@ -85,6 +85,10 @@ Add **PSX Water** to a horizontal mesh with its pivot at the waterline. Assign a
 
 Attach **PSX Water Interactor** to a moving foot or prop. Assign a surface, or enable **Find Surface** to track the nearest active water plane whose horizontal bounds contain the contact point. Set **Vertical Offset** from the pivot to the sole in world metres. Crossing the surface creates an impact. Moving below it leaves a wake until **Interaction Depth** is reached. Call `ResetContact()` when teleporting to discard the previous position.
 
+For projectiles, pass each resolved travel segment to `PSXWater.TraceSplash(from, to, radius)`, ending at the first solid hit. Each crossing emits a narrow jet, drops and an expanding ring using one trail slot, without adding a collider or consuming the large splash budget.
+
+For missiles that detonate on entry, call `PSXWater.TryFindEntry(from, to, out point)` with the nose path clipped to the nearest solid hit. It returns the first downward crossing without emitting spray. Call `PSXWater.BlastSplash(center, radius, obstructionMask)` once per explosion. The plume scales with the blast radius remaining at the surface. The mask is optional and blocks splashes through solid cover. The return value is the largest fraction of the radius reaching past an exposed water surface (zero for no splash, one at the waterline). These queries use the rectangular footprint of each active water mesh.
+
 The nearest eligible plane supplies the planar reflection. Other heights and distant surfaces use the scene environment or the material’s fallback colour. The pipeline retains up to four mirror sizes for split views, releases idle sizes and clears the cache on the next render after the last pool is disabled.
 
 Refraction needs basic render texture copies and a stored, single-sample depth buffer. Without these, water still writes depth and shows its deep tint, ripples and reflections. The pipeline skips the scene copies, shoreline fade and contact foam. **PSX Opaque MSAA** is opt-in per camera and resolves before water.

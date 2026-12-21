@@ -139,12 +139,13 @@ Shader "HauntedPSX/Planar Water"
                 [loop] for (int j = 0; j < _PSXWaterImpactCount; ++j)
                 {
                     float4 hit = _PSXWaterImpacts[j];
+                    hit.w = abs(hit.w);
                     float2 delta = i.world.xz - hit.xy;
                     float radius = length(delta);
                     float t = hit.z;
                     float fade = (1 - t * 0.5) * min(1, hit.w * 1.5);
                     float front = 0.22 * hit.w + t * (1.6 + hit.w);
-                    if (radius > front + 1.4) continue;
+                    if (radius > front + 1.4 + 0.22 * hit.w) continue;
                     float x = (radius - front) / (0.14 + 0.22 * hit.w);
                     float band = saturate(1 - abs(x + 0.75) * 0.5);
                     float crest = sin(x * 5 + (a.x + b.y) * 0.6) * band;
@@ -221,44 +222,83 @@ Shader "HauntedPSX/Planar Water"
                 // A short skirt of broad sheets and a longer flight of individual drops.
                 uint id = vertex / 6;
                 uint burstCount = 96 * _PSXWaterImpactCount;
-                if (id >= burstCount)
+                // Projectile rings use their 20 spray quads for a tight crown and airborne drops.
+                float4 hit;
+                float seed;
+                bool bullet = id >= burstCount;
+                if (bullet)
                 {
                     uint trail = ((id - burstCount) / 20) * 2;
                     float4 path = _PSXWaterTrailData[trail];
                     float4 info = _PSXWaterTrailData[trail + 1];
-                    Spray drop = (Spray)0;
-                    drop.position = float4(0, 0, 0, 1);
-                    if (info.w > 0 || info.z < 0.18 || info.x > 0.7) return drop;
-                    float n = (id - burstCount) % 20;
-                    float3 hash = frac(sin((n + 1 + path.x) * float3(7.17, 3.41, 12.91)) * 3515);
-                    float2 axis = normalize(path.zw - path.xy);
-                    float2 side = float2(axis.y, -axis.x) * (n < 10 ? -1 : 1);
-                    float t = info.x;
-                    float strength = saturate(info.z);
-                    float rise = t * ((1.6 + hash.y * 2.8) * strength - 4.905 * t);
-                    if (rise < 0) return drop;
-                    float2 centre = lerp(path.xy, path.zw, hash.x) +
-                        side * (info.y * 0.46 + t * (1.8 + hash.z * 3.2) * strength);
-                    float3 view = TransformWorldToView(float3(centre.x, _PSXWaterHeight + rise, centre.y));
-                    drop.uv = Corner(vertex);
-                    view.xy += drop.uv * float2(0.095, 0.18) * (0.32 + hash.x) * strength;
-                    drop.position = mul(UNITY_MATRIX_P, float4(view, 1));
-                    drop.opacity = strength * saturate(1 - t * 1.45);
-                    return drop;
+                    seed = (id - burstCount) % 20;
+                    if (info.w < 2)
+                    {
+                        Spray drop = (Spray)0;
+                        drop.position = float4(0, 0, 0, 1);
+                        if (info.w > 0 || info.z < 0.18 || info.x > 0.7) return drop;
+                        float3 hash = frac(sin((seed + 1 + path.x) * float3(7.17, 3.41, 12.91)) * 3515);
+                        float2 axis = normalize(path.zw - path.xy);
+                        float2 side = float2(axis.y, -axis.x) * (seed < 10 ? -1 : 1);
+                        float t = info.x;
+                        float strength = saturate(info.z);
+                        float rise = t * ((1.6 + hash.y * 2.8) * strength - 4.905 * t);
+                        if (rise < 0) return drop;
+                        float2 centre = lerp(path.xy, path.zw, hash.x) +
+                            side * (info.y * 0.46 + t * (1.8 + hash.z * 3.2) * strength);
+                        float3 view = TransformWorldToView(float3(centre.x, _PSXWaterHeight + rise, centre.y));
+                        drop.uv = Corner(vertex);
+                        view.xy += drop.uv * float2(0.095, 0.18) * (0.32 + hash.x) * strength;
+                        drop.position = mul(UNITY_MATRIX_P, float4(view, 1));
+                        drop.opacity = strength * saturate(1 - t * 1.45);
+                        return drop;
+                    }
+                    hit = float4(path.xy, info.x, clamp(0.55 + info.y * 2, 0.6, 1.45));
                 }
-                float4 hit = _PSXWaterImpacts[id / 96];
-                float seed = id % 96;
-                float3 random = frac(sin((seed + 1) * float3(13.13, 7.73, 5.51)) * 4375.3);
-                bool sheet = seed < 32;
-                float angle = seed * 2.39996;
+                else
+                {
+                    hit = _PSXWaterImpacts[id / 96];
+                    seed = id % 96;
+                }
+                // Vary consecutive strikes without changing a drop's trajectory as the queue compacts.
+                float phase = bullet ? frac(dot(hit.xy, float2(0.71, 0.43))) * 6.28 : 0;
+                float3 random = frac(sin((seed + 1 + phase) * float3(13.13, 7.73, 5.51)) * 4375.3);
+                bool sheet = seed < (bullet ? 9 : 32);
+                float angle = seed * 2.39996 + phase;
                 float2 dir = float2(cos(angle), sin(angle));
                 float t = hit.z;
+                bool blast = hit.w < 0;
+                hit.w = abs(hit.w);
                 float speed = sqrt(hit.w);
                 float vy = speed * (sheet ? 2.2 + random.y * 1.9 : 2.6 + random.y * 3.7);
+                // A faster, narrower jet than the wide skirt of an explosion.
+                if (bullet)
+                {
+                    t *= 2.25;
+                    vy = speed * (sheet ? 3.6 + random.y * 1.9 : 4.4 + random.y * 2.6);
+                }
+                // Scale the whole arc to the blast radius while keeping the spray inside its two-second lifetime.
+                if (blast)
+                {
+                    t *= speed;
+                    vy = speed * (sheet ? 3.0 + random.y * 2.6 : 4.0 + random.y * 2.8);
+                }
                 float y = t * (vy - 4.905 * t);
                 float2 centre = hit.xy + dir * (0.22 * hit.w + speed * t * (1.1 + 2.2 * random.x));
                 float2 halfSize = sheet ? float2(0.16 * hit.w, max(0, y) * 0.68)
                                        : float2(0.035, 0.069) * hit.w * (0.6 + random.z);
+                if (bullet)
+                {
+                    centre = lerp(hit.xy, centre, sheet ? 0.19 : 0.38);
+                    halfSize *= sheet ? float2(1.65, 1) : float2(2.1, 2.6);
+                }
+                if (blast)
+                {
+                    // Keep a tall core inside the lower, outward-breaking crown.
+                    float spread = sheet ? lerp(0.08, 0.65, random.x) : 0.65;
+                    centre = lerp(hit.xy, centre, spread);
+                    halfSize.x *= sheet ? 1.55 : 1;
+                }
                 float3 world = float3(centre.x, _PSXWaterHeight + (sheet ? y * 0.55 : y), centre.y);
                 float2 uv = Corner(vertex);
                 float3 view = TransformWorldToView(world);
@@ -266,14 +306,14 @@ Shader "HauntedPSX/Planar Water"
                 {
                     // Taper the rim and fan the top of each sheet away from the impact.
                     float lateral = mul((float3x3)UNITY_MATRIX_V, float3(dir.x, 0, dir.y)).x;
-                    view.x += lateral * uv.y * halfSize.y * 0.4;
+                    view.x += lateral * uv.y * halfSize.y * (bullet || blast ? 0.23 : 0.4);
                     halfSize.x *= 1 - uv.y * 0.65;
                 }
                 view.xy += uv * halfSize;
                 Spray o;
                 o.position = mul(UNITY_MATRIX_P, float4(view, 1));
                 o.uv = uv;
-                o.opacity = saturate(y * 12) * (sheet ? 0.40 : 1) * saturate(1 - t / (0.3 * vy));
+                o.opacity = saturate(y * 12) * (sheet ? (bullet || blast ? 0.7 : 0.4) : 1) * saturate(1 - t / (0.3 * vy));
                 return o;
             }
 
@@ -320,7 +360,7 @@ Shader "HauntedPSX/Planar Water"
                 o.position = TransformWorldToHClip(float3(centreXZ.x, _PSXWaterHeight, centreXZ.y));
                 o.uv = uv;
                 o.side = side;
-                o.weight = float2(data.z * (1 - age), data.w);
+                o.weight = float2(data.z * (1 - age), ring ? 1 : 0);
                 return o;
             }
 

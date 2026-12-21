@@ -134,12 +134,12 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
             float attenuation = 1 - Mathf.SmoothStep(0, 1, depth / interactionDepth);
             float weight = Mathf.Clamp01(span.magnitude / elapsed / 12) * attenuation * trailStrength;
             entered = true;
-            surface.Trail(anchor, point, radius, weight, false);
+            surface.Trail(anchor, point, radius, weight, PSXWater.Stamp.Wake);
             if (ringTimer <= 0)
             {
                 // At speed, let the continuous wake dominate instead of leaving a chain of circles.
                 float ring = Mathf.Sqrt(weight) * (1 - 0.84f * Mathf.InverseLerp(5, 16, speed));
-                surface.Trail(point, point, radius, ring, true);
+                surface.Trail(point, point, radius, ring, PSXWater.Stamp.Ring);
                 ringTimer = Mathf.Lerp(0.28f, 0.15f, Mathf.Clamp01(weight));
             }
             anchor = point;

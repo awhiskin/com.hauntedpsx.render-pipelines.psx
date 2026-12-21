@@ -9,6 +9,54 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting.Tests
     public class PSXWaterTests
     {
         [Test]
+        public void FlightSegmentsAndBlastsRespectTheWaterFootprintAndCover()
+        {
+            var plane = GameObject.CreatePrimitive(PrimitiveType.Plane);
+            var cover = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            try
+            {
+                var origin = new Vector3(0, 500, 0);
+                plane.transform.position = origin;
+                Object.DestroyImmediate(plane.GetComponent<Collider>());
+                var pool = plane.AddComponent<PSXWater>();
+                var start = origin + new Vector3(-12, 2, 0);
+                var end = origin + new Vector3(12, -2, 0);
+                Assert.IsTrue(PSXWater.TryFindEntry(start, end, out var entry));
+                Assert.AreEqual(origin, entry);
+                Assert.IsFalse(PSXWater.TryFindEntry(end, start, out _), "Exiting water is not an entry");
+                Assert.IsFalse(PSXWater.TryFindEntry(start, start + Vector3.down * 4, out _), "Outside the pool");
+                PSXWater.TraceSplash(start, end, .2f);
+                Assert.Greater(pool.TrailCount, 0, "Both endpoints can be outside the water");
+                Assert.AreEqual(0, pool.trails[0].x, .001f);
+                int count = pool.TrailCount;
+                PSXWater.TraceSplash(start, origin, .2f);
+                PSXWater.TraceSplash(origin, end, .2f);
+                PSXWater.TraceSplash(start, start + Vector3.forward, .2f);
+                PSXWater.TraceSplash(start + Vector3.forward * 8, end + Vector3.forward * 8, .2f);
+                Assert.AreEqual(count * 2, pool.TrailCount, "Do not double-count a shared endpoint");
+                PSXWater.TraceSplash(end, start, .2f);
+                Assert.AreEqual(count * 3, pool.TrailCount);
+
+                cover.layer = 28;
+                cover.transform.position = origin + Vector3.up;
+                Physics.SyncTransforms();
+                Assert.Zero(PSXWater.BlastSplash(origin + Vector3.up * 2, 3, 1 << cover.layer));
+                PSXWater.BlastSplash(origin + Vector3.up * 4, 3);
+                PSXWater.BlastSplash(origin + Vector3.right * 9, 3);
+                Assert.Zero(pool.ImpactCount, "Covered and distant blasts must not splash");
+                Assert.AreEqual(2f / 3f, PSXWater.BlastSplash(origin + Vector3.down, 3, 1 << cover.layer), .001f);
+                PSXWater.BlastSplash(origin + Vector3.right * 6, 3);
+                Assert.AreEqual(2, pool.ImpactCount);
+                Assert.AreEqual(5, pool.impacts[1].x, .001f, "Blast reaches the pool edge");
+            }
+            finally
+            {
+                Object.DestroyImmediate(plane);
+                Object.DestroyImmediate(cover);
+            }
+        }
+
+        [Test]
         public void EntryUsesSweptContactAndRearmsOnlyAfterLeavingWater()
         {
             var plane = GameObject.CreatePrimitive(PrimitiveType.Plane);
