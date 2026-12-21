@@ -4,9 +4,12 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
 {
     /// <summary>Place at the lowest point of a moving prop or on an animated foot.</summary>
     [AddComponentMenu("HauntedPS1/PSX Water Interactor")]
+    [DefaultExecutionOrder(250)] // Sample after procedural animation and late pose corrections.
     public sealed class PSXWaterInteractor : MonoBehaviour
     {
         public PSXWater surface;
+        [Tooltip("Follow the closest active water plane under this point's XZ footprint.")]
+        public bool findSurface;
         [Tooltip("Offset from this transform in world metres, e.g. from ankle to sole.")]
         public float verticalOffset;
         [Min(0.01f)] public float radius = 0.35f;
@@ -26,19 +29,40 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
         Vector3 previous;
         bool armed;
 
-        void OnDisable() => tracked = null;
+        public void ResetContact() => tracked = null;
+        void OnDisable() => ResetContact();
         void LateUpdate() => Sample(Time.deltaTime);
+
+        static PSXWater NearestSurface(Vector3 point)
+        {
+            PSXWater nearest = null;
+            float distance = float.PositiveInfinity;
+            foreach (var pool in PSXWater.Active)
+            {
+                float d = Mathf.Abs(point.y - pool.Height);
+                if (d >= distance || !pool.Contains(point)) continue;
+                nearest = pool;
+                distance = d;
+            }
+            return nearest;
+        }
 
         // LateUpdate sees the completed animation pose, including non-rigidbody motion.
         public bool Sample(float deltaTime)
         {
+            if (findSurface && PSXWater.Active.Count == 0)
+            {
+                surface = tracked = null;
+                return false;
+            }
+            var point = transform.position + Vector3.up * verticalOffset;
+            if (findSurface) surface = NearestSurface(point);
             if (!surface || !surface.isActiveAndEnabled)
             {
                 tracked = null;
                 return false;
             }
 
-            var point = transform.position + Vector3.up * verticalOffset;
             float height = surface.Height;
             var start = previous;
             previous = point;

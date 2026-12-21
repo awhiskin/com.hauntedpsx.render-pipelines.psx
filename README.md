@@ -83,6 +83,8 @@ The pipeline lazily allocates a 512 × 256 linear RGBA8 atlas (512 KiB). Each ma
 
 Add **PSX Water** to a horizontal mesh with its pivot at the waterline. Assign a material from `Runtime/Material/Water`. Enable the camera volume’s depth buffer. Perspective and orthographic game cameras and Scene views render water. Overlay cameras skip it.
 
+Attach **PSX Water Interactor** to a moving foot or prop. Assign a surface, or enable **Find Surface** to track the nearest active water plane whose horizontal bounds contain the contact point. Set **Vertical Offset** from the pivot to the sole in world metres. Crossing the surface creates an impact. Moving below it leaves a wake until **Interaction Depth** is reached. Call `ResetContact()` when teleporting to discard the previous position.
+
 The nearest eligible plane supplies the planar reflection. Other heights and distant surfaces use the scene environment or the material’s fallback colour. The pipeline retains up to four mirror sizes for split views, releases idle sizes and clears the cache on the next render after the last pool is disabled.
 
 Refraction needs basic render texture copies and a stored, single-sample depth buffer. Without these, water still writes depth and shows its deep tint, ripples and reflections. The pipeline skips the scene copies, shoreline fade and contact foam. **PSX Opaque MSAA** is opt-in per camera and resolves before water.

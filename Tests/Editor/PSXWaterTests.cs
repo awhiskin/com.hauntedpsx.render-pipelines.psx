@@ -22,7 +22,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting.Tests
                 probe.rearmHeight = 0.2f;
                 bool Move(float x, float y, float dt = 0.1f)
                 {
-                    prop.transform.position = new Vector3(x, y, 0);
+                    prop.transform.position = plane.transform.position + new Vector3(x, y, 0);
                     return probe.Sample(dt);
                 }
 
@@ -63,6 +63,29 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting.Tests
                 Move(2, -1);
                 Move(2, 1);
                 Assert.AreEqual(1, pool.ImpactCount, "A clean exit sheds spray");
+
+                // A walker can cross dry ground, respawn or lose its pool between steps.
+                // Keep the automatic lookup outside any water in the open editor scene.
+                float origin = 0;
+                foreach (var other in PSXWater.Active)
+                    if (other != pool) origin = Mathf.Max(origin, other.Target.bounds.max.x + 10);
+                plane.transform.position = Vector3.right * origin;
+                probe.findSurface = true;
+                pool.AdvanceSplashes(10);
+                Move(12, 1);
+                Assert.IsNull(probe.surface);
+                Assert.IsFalse(Move(0, -1), "Entering the footprint underwater starts a new contact");
+                Assert.AreSame(pool, probe.surface);
+                Move(1, -1);
+                Assert.Greater(pool.TrailCount, 0);
+                Move(1, 1);
+                probe.ResetContact();
+                Assert.IsFalse(Move(2, -1), "Teleport must not splash");
+                Move(2, 1);
+                Assert.IsTrue(Move(2, -1));
+                pool.enabled = false;
+                Move(2, 1);
+                Assert.IsNull(probe.surface);
             }
             finally
             {
