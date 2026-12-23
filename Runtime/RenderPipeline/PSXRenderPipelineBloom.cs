@@ -66,7 +66,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
         static readonly int EmissionBuffer = Shader.PropertyToID("_PSXEmissionBuffer");
         static readonly int EmissionStrength = Shader.PropertyToID("_PSXEmissionStrength");
 
-        readonly List<RendererList> emissionLists = new List<RendererList>(2);
+        readonly List<RendererList> emissionLists = new List<RendererList>(4);
 
         void PrepareEmissionBloom(ScriptableRenderContext context, Camera camera, CullingResults culling,
             RTHandle depth, bool qualityEnabled)
@@ -84,15 +84,22 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
             // before submission, retaining live material and per-renderer animation on candidates.
             int layers = camera.cullingMask & settings.emissionLayers.value;
             if (layers == 0) return;
-            var list = new RendererListDesc(EmissionPass, culling, camera)
+            int held = PSXFirstPersonLayers.For(camera) & layers;
+            void Add(int mask)
             {
-                layerMask = layers,
-                sortingCriteria = SortingCriteria.OptimizeStateChanges,
-                renderQueueRange = PSXRenderQueue.k_RenderQueue_MainAllOpaque
-            };
-            emissionLists.Add(context.CreateRendererList(list));
-            list.renderQueueRange = PSXRenderQueue.k_RenderQueue_MainTransparent;
-            emissionLists.Add(context.CreateRendererList(list));
+                var list = new RendererListDesc(EmissionPass, culling, camera)
+                {
+                    layerMask = mask,
+                    sortingCriteria = SortingCriteria.OptimizeStateChanges,
+                    renderQueueRange = PSXRenderQueue.k_RenderQueue_MainAllOpaque
+                };
+                emissionLists.Add(context.CreateRendererList(list));
+                list.renderQueueRange = PSXRenderQueue.k_RenderQueue_MainTransparent;
+                emissionLists.Add(context.CreateRendererList(list));
+            }
+            // World first, then anything held, which has its own depth range.
+            Add(layers & ~held);
+            if (held != 0) Add(held);
             context.PrepareRendererListsAsync(emissionLists);
         }
 
@@ -101,9 +108,11 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
         {
             if (emissionLists.Count == 0) return;
             // Start preparation before drawing the world. Never discard a list still being prepared.
-            bool opaque = context.QueryRendererListStatus(emissionLists[0]) != RendererListStatus.kRendererListEmpty;
-            bool transparent = context.QueryRendererListStatus(emissionLists[1]) != RendererListStatus.kRendererListEmpty;
-            if (!opaque && !transparent) return;
+            bool Any(int first) => first < emissionLists.Count &&
+                (context.QueryRendererListStatus(emissionLists[first]) != RendererListStatus.kRendererListEmpty ||
+                 context.QueryRendererListStatus(emissionLists[first + 1]) != RendererListStatus.kRendererListEmpty);
+            bool world = Any(0), held = Any(2);
+            if (!world && !held) return;
 
             var settings = VolumeManager.instance.stack.GetComponent<PSXBloomVolume>();
             const GraphicsFormat format = GraphicsFormat.R16G16B16A16_SFloat;
@@ -114,8 +123,18 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
             cmd.SetRenderTarget(EmissionBuffer, depth.rt);
             cmd.ClearRenderTarget(false, true, Color.clear);
             SetViewport(cmd, color);
-            if (opaque) cmd.DrawRendererList(emissionLists[0]);
-            if (transparent) cmd.DrawRendererList(emissionLists[1]);
+            if (world)
+            {
+                cmd.DrawRendererList(emissionLists[0]);
+                cmd.DrawRendererList(emissionLists[1]);
+            }
+            if (held)
+            {
+                BeginFirstPerson(cmd, camera);
+                cmd.DrawRendererList(emissionLists[2]);
+                cmd.DrawRendererList(emissionLists[3]);
+                EndFirstPerson(cmd, camera);
+            }
 
             ConfigureBloomGrid(cmd, settings, camera.aspect, width, height, out int w, out int h);
             desc.width = w;

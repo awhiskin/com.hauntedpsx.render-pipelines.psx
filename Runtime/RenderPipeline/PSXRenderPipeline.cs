@@ -62,6 +62,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
             profile.Add<PS2OutputVolume>();
             profile.Add<PSXBloomVolume>();
             profile.Add<PSXColorGradingVolume>();
+            profile.Add<PSXDepthOfFieldVolume>();
             profile.Add<PrecisionVolume>();
             profile.Add<QualityOverrideVolume>();
             profile.Add<SkyVolume>();
@@ -114,6 +115,8 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                 gradingMaterial = CoreUtils.CreateEngineMaterial(m_Asset.renderPipelineResources.shaders.gradingPS);
             if (m_Asset.renderPipelineResources.shaders.bloomPS)
                 bloomMaterial = CoreUtils.CreateEngineMaterial(m_Asset.renderPipelineResources.shaders.bloomPS);
+            if (m_Asset.renderPipelineResources.shaders.depthOfFieldPS)
+                depthOfFieldMaterial = CoreUtils.CreateEngineMaterial(m_Asset.renderPipelineResources.shaders.depthOfFieldPS);
             this.finalBlitMaterial = CoreUtils.CreateEngineMaterial(m_Asset.renderPipelineResources.shaders.finalBlitPS);
 
             overlayBlitMaterial = CoreUtils.CreateEngineMaterial(m_Asset.renderPipelineResources.shaders.finalBlitPS);
@@ -133,6 +136,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
             CoreUtils.Destroy(copyColorRespectFlipYMaterial);
             CoreUtils.Destroy(gradingMaterial);
             CoreUtils.Destroy(bloomMaterial);
+            CoreUtils.Destroy(depthOfFieldMaterial);
             CoreUtils.Destroy(finalBlitMaterial);
             CoreUtils.Destroy(overlayBlitMaterial);
             DisposeWater();
@@ -409,6 +413,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                     cmd = CommandBufferPool.Get(PSXStringConstants.s_CommandBufferRenderPreUIOverlayStr);
                     if (isPSXQualityEnabled)
                     {
+                        DrawDepthOfField(cmd, camera, rasterizationRT, rasterizationDepthStencilRT, rasterizationWidth, rasterizationHeight);
                         DrawBloom(cmd, camera, rasterizationRT, rasterizationDepthStencilRT, rasterizationWidth, rasterizationHeight);
                         DrawEmissionBloom(context, camera, cmd, rasterizationRT, rasterizationDepthStencilRT, rasterizationWidth, rasterizationHeight);
                         // A grading lift or a block compressor can turn transparent black into a visible veil.
@@ -1469,12 +1474,23 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
 
         static void DrawMainOpaque(ScriptableRenderContext context, Camera camera, ref CullingResults cullingResults, int layerMask)
         {
-            DrawOpaque(context, camera, PSXRenderQueue.k_RenderQueue_MainAllOpaque, ref cullingResults, layerMask);
+            int held = PSXFirstPersonLayers.For(camera) & layerMask;
+            if ((layerMask & ~held) != 0)
+                DrawOpaque(context, camera, PSXRenderQueue.k_RenderQueue_MainAllOpaque, ref cullingResults, layerMask & ~held);
+            if (held == 0) return;
+            PushFirstPerson(context, camera, true);
+            DrawOpaque(context, camera, PSXRenderQueue.k_RenderQueue_MainAllOpaque, ref cullingResults, held);
+            PushFirstPerson(context, camera, false);
         }
 
         static void DrawMainTransparent(ScriptableRenderContext context, Camera camera, ref CullingResults cullingResults)
         {
-            DrawTransparent(context, camera, PSXRenderQueue.k_RenderQueue_MainTransparent, ref cullingResults);
+            int held = PSXFirstPersonLayers.For(camera);
+            DrawTransparent(context, camera, PSXRenderQueue.k_RenderQueue_MainTransparent, ref cullingResults, camera.cullingMask & ~held);
+            if (held == 0) return;
+            PushFirstPerson(context, camera, true);
+            DrawTransparent(context, camera, PSXRenderQueue.k_RenderQueue_MainTransparent, ref cullingResults, held);
+            PushFirstPerson(context, camera, false);
         }
 
         // Each pixel stores the ordered decal operations as surface * scale + offset.
@@ -1493,7 +1509,8 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
         {
             var decals = PSXDecalSystem.decals;
             const GraphicsFormat format = GraphicsFormat.R16G16B16A16_SFloat;
-            int ignored = m_Asset.decalIgnoreLayers.value & camera.cullingMask;
+            // Held objects never take the marks on the wall they are drawn over.
+            int ignored = (m_Asset.decalIgnoreLayers.value | PSXFirstPersonLayers.For(camera)) & camera.cullingMask;
             int receivers = camera.cullingMask & ~ignored;
             m_VisibleDecals.Clear();
             if (depth != null && receivers != 0 && decals.Count > 0 && SystemInfo.supportedRenderTargetCount >= 2 &&
@@ -1683,10 +1700,15 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
 
         static void DrawTransparent(ScriptableRenderContext context, Camera camera, RenderQueueRange range, ref CullingResults cullingResults)
         {
+            DrawTransparent(context, camera, range, ref cullingResults, camera.cullingMask);
+        }
+
+        static void DrawTransparent(ScriptableRenderContext context, Camera camera, RenderQueueRange range, ref CullingResults cullingResults, int layerMask)
+        {
 #if UNITY_6000_0_OR_NEWER
             var rendererListDesc = new RendererListDesc(PSXShaderPassNames.s_PSXLit, cullingResults, camera)
             {
-                layerMask = camera.cullingMask, // Respect the culling mask specified on the camera so that users can selectively omit specific layers from rendering to this camera.
+                layerMask = layerMask, // Respect the culling mask specified on the camera so that users can selectively omit specific layers from rendering to this camera.
                 sortingCriteria = SortingCriteria.CommonTransparent,
                 excludeObjectMotionVectors = false,
                 rendererConfiguration = ComputePerObjectDataFromLightingVolume(camera),
@@ -1716,7 +1738,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
             var filteringSettings = new FilteringSettings()
             {
                 renderQueueRange = range,
-                layerMask = camera.cullingMask, // Respect the culling mask specified on the camera so that users can selectively omit specific layers from rendering to this camera.
+                layerMask = layerMask, // Respect the culling mask specified on the camera so that users can selectively omit specific layers from rendering to this camera.
                 renderingLayerMask = UInt32.MaxValue, // Everything
                 excludeMotionVectorObjects = false
             };

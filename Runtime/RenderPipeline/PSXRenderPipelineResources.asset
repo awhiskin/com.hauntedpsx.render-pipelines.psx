@@ -21,6 +21,7 @@ MonoBehaviour:
     decalPS: {fileID: 4800000, guid: d7c3ede060a4428f919b81f4385edd3b, type: 3}
     gradingPS: {fileID: 4800000, guid: e43556266cab4d349bc193f9828dd317, type: 3}
     bloomPS: {fileID: 4800000, guid: 6d6849e409c94fa488b7dcf6989646f1, type: 3}
+    depthOfFieldPS: {fileID: 4800000, guid: 9e378731e6204fd3a5b42e02ec4f2590, type: 3}
     finalBlitPS: {fileID: 4800000, guid: 8e05d2f66aadbd84fb2998f8248241c2, type: 3}
     terrainDetailLitPS: {fileID: 4800000, guid: e27b34a93e5789948958f9e2e7a00b90,
       type: 3}

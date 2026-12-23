@@ -24,6 +24,9 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
             [Reload("Runtime/PostProcessing/Shaders/PSXBloom.shader")]
             public Shader bloomPS;
 
+            [Reload("Runtime/PostProcessing/Shaders/PSXDepthOfField.shader")]
+            public Shader depthOfFieldPS;
+
             [Reload("Runtime/PostProcessing/Shaders/PSXColorGrading.shader")]
             public Shader gradingPS;
 
