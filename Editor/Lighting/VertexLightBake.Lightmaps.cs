@@ -168,6 +168,9 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting.Editor
                 var previous = new int[points.Length];
                 for (int ring = 0; ring < 2; ring++)
                 {
+                    // Strips thinner than a texel miss most sample centres. Light what the first ring
+                    // left empty from the nearest point on the strip, or it stays black.
+                    if (ring == 1) CoverThinTriangles(ctx, s, world, normals);
                     Array.Copy(points, previous, points.Length);
                     for (int i = 0; i < points.Length; i++)
                     {
@@ -177,6 +180,45 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting.Editor
                         for (int dx = -1; dx <= 1 && points[i] < 0; dx++)
                             if ((uint)(x + dx) < size && (uint)(y + dy) < size)
                                 points[i] = previous[i + dx + dy * size];
+                    }
+                }
+            }
+
+            void CoverThinTriangles(Context ctx, Surface s, Vector3[] world, Vector3[] normals)
+            {
+                for (int t = 0; t < s.triangles.Length; t += 3)
+                {
+                    int a = s.triangles[t], b = s.triangles[t + 1], c = s.triangles[t + 2];
+                    Vector2 p = uv[a] * size, q = uv[b] * size, r = uv[c] * size;
+                    if (Mathf.Abs(Cross(q - p, r - p)) < 1e-8f) continue;
+                    var min = Vector2.Min(p, Vector2.Min(q, r));
+                    var max = Vector2.Max(p, Vector2.Max(q, r));
+                    int x1 = Mathf.Min(size - 1, (int)max.x), y1 = Mathf.Min(size - 1, (int)max.y);
+                    for (int y = Mathf.Max(0, (int)min.y); y <= y1; y++)
+                    for (int x = Mathf.Max(0, (int)min.x); x <= x1; x++)
+                    {
+                        int pixel = y * size + x;
+                        if (points[pixel] >= 0) continue;
+                        // An empty texel's centre is outside the triangle, so the nearest point is on an edge.
+                        var centre = new Vector2(x + 0.5f, y + 0.5f);
+                        float best = float.MaxValue;
+                        var weights = Vector3.zero;
+                        void Edge(Vector2 from, Vector2 to, Vector3 w0, Vector3 w1)
+                        {
+                            var d = to - from;
+                            float k = Mathf.Clamp01(Vector2.Dot(centre - from, d) / Mathf.Max(d.sqrMagnitude, 1e-12f));
+                            float distance = (from + d * k - centre).sqrMagnitude;
+                            if (distance >= best) return;
+                            best = distance;
+                            weights = Vector3.Lerp(w0, w1, k);
+                        }
+                        Edge(p, q, Vector3.right, Vector3.up);
+                        Edge(q, r, Vector3.up, Vector3.forward);
+                        Edge(r, p, Vector3.forward, Vector3.right);
+                        if (best > 0.5f) continue; // further than a texel's corner: not touched
+                        points[pixel] = ctx.positionList.Count - s.offset;
+                        ctx.positionList.Add(world[a] * weights.x + world[b] * weights.y + world[c] * weights.z);
+                        ctx.normalList.Add((normals[a] * weights.x + normals[b] * weights.y + normals[c] * weights.z).normalized);
                     }
                 }
             }
