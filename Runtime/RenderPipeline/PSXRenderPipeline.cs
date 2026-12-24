@@ -414,10 +414,12 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                     if (isPSXQualityEnabled)
                     {
                         DrawDepthOfField(cmd, camera, rasterizationRT, rasterizationDepthStencilRT, rasterizationWidth, rasterizationHeight);
-                        DrawBloom(cmd, camera, rasterizationRT, rasterizationDepthStencilRT, rasterizationWidth, rasterizationHeight);
-                        DrawEmissionBloom(context, camera, cmd, rasterizationRT, rasterizationDepthStencilRT, rasterizationWidth, rasterizationHeight);
                         // A grading lift or a block compressor can turn transparent black into a visible veil.
-                        if (!overlay) DrawColorGrading(cmd, rasterizationRT, rasterizationDepthStencilRT, rasterizationWidth, rasterizationHeight);
+                        bool grade = !overlay && ColorGradingIsEnabled();
+                        // Grading already copies and redraws the scene, so let it composite the bloom too.
+                        DrawBloom(cmd, camera, rasterizationRT, rasterizationDepthStencilRT, rasterizationWidth, rasterizationHeight, grade);
+                        DrawEmissionBloom(context, camera, cmd, rasterizationRT, rasterizationDepthStencilRT, rasterizationWidth, rasterizationHeight, grade);
+                        if (grade) DrawColorGrading(cmd, rasterizationRT, rasterizationDepthStencilRT, rasterizationWidth, rasterizationHeight);
                     }
                     TryDrawAccumulationMotionBlurPreUIOverlay(psxCamera, cmd, accumulationMotionBlurMaterial, copyColorRespectFlipYMaterial);
                     PushPreUIOverlayParameters(camera, cmd);

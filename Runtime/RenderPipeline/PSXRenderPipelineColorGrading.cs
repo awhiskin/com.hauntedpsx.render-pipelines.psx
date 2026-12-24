@@ -15,6 +15,12 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
         static readonly int GradeLut = Shader.PropertyToID("_PSXGradeLut");
         static readonly int GradeLutSize = Shader.PropertyToID("_PSXGradeLutSize");
 
+        bool ColorGradingIsEnabled()
+        {
+            var grade = VolumeManager.instance.stack.GetComponent<PSXColorGradingVolume>();
+            return gradingMaterial && grade && grade.isEnabled.value;
+        }
+
         // Copy only the active viewport of the camera's potentially oversized RTHandle.
         static void CopySceneColor(CommandBuffer cmd, RTHandle color, int id, int width, int height)
         {
@@ -25,8 +31,6 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
         void DrawColorGrading(CommandBuffer cmd, RTHandle color, RTHandle depth, int width, int height)
         {
             var grade = VolumeManager.instance.stack.GetComponent<PSXColorGradingVolume>();
-            if (!gradingMaterial || !grade || !grade.isEnabled.value)
-                return;
 
             cmd.BeginSample("PSX Colour Grading");
             CopySceneColor(cmd, color, GradeSource, width, height);
@@ -44,8 +48,10 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
             cmd.SetGlobalVector(GradeLutSize, valid
                 ? new Vector4(1f / lut.width, 1f / lut.height, lut.height - 1, grade.lutStrength.value)
                 : Vector4.zero);
+            bool bloom = PushDeferredBloom(cmd);
             BindRasterTarget(cmd, color, depth);
-            cmd.DrawMesh(fullscreenMesh, Matrix4x4.identity, gradingMaterial, 0, 0);
+            cmd.DrawMesh(fullscreenMesh, Matrix4x4.identity, gradingMaterial, 0, bloom ? 1 : 0);
+            ReleaseDeferredBloom(cmd);
             cmd.ReleaseTemporaryRT(GradeSource);
             cmd.EndSample("PSX Colour Grading");
         }
