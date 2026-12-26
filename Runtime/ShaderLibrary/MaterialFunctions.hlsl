@@ -201,6 +201,14 @@ float3 EvaluateNormalDoubleSidedPerPixel(float3 normalFrontFaceWS, FRONT_FACE_TY
     return normalWS;
 }
 
+#if defined(PSX_LIT_INPUT)
+// A probe holds one colour for every direction. Most of it comes from above, so tops catch more and undersides less, or things in shade look flat.
+float3 ShapedProbeLighting(float3 normalWS)
+{
+    return _VertexProbeLighting.rgb * (1.0f + 0.5f * normalWS.y);
+}
+#endif
+
 float3 EvaluateLightingPerVertex(float3 objectPositionWS, float3 positionWS, float3 normalWS, float4 vertexColor, float2 lightmapUV)
 {
     float3 lighting = 0.0f;
@@ -230,7 +238,7 @@ float3 EvaluateLightingPerVertex(float3 objectPositionWS, float3 positionWS, flo
         lighting *= _BakedLightingMultiplier;
 #endif
 #if defined(PSX_LIT_INPUT) && defined(_LIGHTING_BAKED_ON) && !defined(LIGHTMAP_ON)
-        lighting = lerp(lighting, _VertexProbeLighting.rgb * _BakedLightingMultiplier, _VertexProbeParams.x);
+        lighting = lerp(lighting, ShapedProbeLighting(normalWS) * _BakedLightingMultiplier, _VertexProbeParams.x);
 #endif
 
 #if defined(_VERTEX_COLOR_MODE_LIGHTING)
@@ -315,7 +323,7 @@ float3 EvaluateLightingPerPixel(float3 positionWS, float3 normalWS, float3 verte
         lighting *= _BakedLightingMultiplier;
 #endif
 #if defined(PSX_LIT_INPUT) && defined(_LIGHTING_BAKED_ON) && !defined(LIGHTMAP_ON)
-        lighting = lerp(lighting, _VertexProbeLighting.rgb * _BakedLightingMultiplier, _VertexProbeParams.x);
+        lighting = lerp(lighting, ShapedProbeLighting(normalWS) * _BakedLightingMultiplier, _VertexProbeParams.x);
 #endif
 
 #if defined(_VERTEX_COLOR_MODE_LIGHTING) || defined(_VERTEX_COLOR_MODE_SPLIT_COLOR_AND_LIGHTING)

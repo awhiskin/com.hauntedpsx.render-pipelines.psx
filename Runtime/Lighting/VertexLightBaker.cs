@@ -72,6 +72,8 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting
         [Header("Dynamic probes")]
         [Tooltip("Bake an ambient tint and sun visibility for moving objects. Uniform 4×4×4 blocks share one value within 0.02 linear RGB.")]
         public bool bakeProbes;
+        [Tooltip("Fit the box round every mesh in the bake, and use the finest spacing the probe budget allows. Turn it off to set both by hand.")]
+        public bool fitProbes = true;
         [Tooltip("World-space box for probe receivers. Allow an extra cell on each side for the edge fade.")]
         public Bounds probeBounds = new Bounds(new Vector3(0, 31.25f, 0), new Vector3(126, 62, 126));
         [Min(0.25f)] public float probeSpacing = 2f;

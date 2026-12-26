@@ -29,12 +29,29 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting.Editor
             return sun;
         }
 
-        static async Task<VertexProbeGrid> BakeProbes(Context ctx, VertexLightBaker baker, Light sun, bool preview)
+        const float FinestProbes = 1f, ProbeBudget = 2e6f; // metres apart, and how many at most
+
+        /// <summary>A box round every mesh in the bake, with room for people on the roofs and for the fade at its edge, and how far apart probes go in it.</summary>
+        public static Bounds FitProbes(IList<MeshRenderer> renderers, out float spacing)
+        {
+            var area = renderers[0].bounds;
+            foreach (var r in renderers) area.Encapsulate(r.bounds);
+            area.max += Vector3.up * 3f;
+            var size = area.size;
+            spacing = Mathf.Max(FinestProbes, Mathf.Pow(size.x * size.y * size.z / ProbeBudget, 1f / 3f));
+            area.Expand(new Vector3(4f, 2f, 4f) * spacing);
+            return area;
+        }
+
+        static async Task<VertexProbeGrid> BakeProbes(Context ctx, VertexLightBaker baker, IList<MeshRenderer> renderers, Light sun, bool preview)
         {
             var s = ctx.settings;
-            float spacing = Mathf.Max(0.25f, baker.probeSpacing) * (preview ? 2 : 1);
-            var origin = baker.probeBounds.min;
-            var size = Vector3Int.Max(Vector3Int.one * 2, Vector3Int.CeilToInt(baker.probeBounds.size / spacing)) + Vector3Int.one;
+            var area = baker.probeBounds;
+            float spacing = Mathf.Max(0.25f, baker.probeSpacing);
+            if (baker.fitProbes && renderers.Count > 0) area = FitProbes(renderers, out spacing);
+            if (preview) spacing *= 2;
+            var origin = area.min;
+            var size = Vector3Int.Max(Vector3Int.one * 2, Vector3Int.CeilToInt(area.size / spacing)) + Vector3Int.one;
             var blocks = VertexProbeGrid.Blocks(size);
             int count = checked(blocks.x * blocks.y * blocks.z);
             float angle = sun != null ? sun.shadowAngle * 0.5f * Mathf.Deg2Rad : 0;

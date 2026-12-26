@@ -303,7 +303,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting.Editor
             if (!ctx.cancelled && baker.bakeProbes)
             {
                 probeSun = ProbeSun(baker, lights);
-                probes = await BakeProbes(ctx, baker, probeSun, preview);
+                probes = await BakeProbes(ctx, baker, renderers, probeSun, preview);
                 ctx.Lap("probes");
             }
             if (ctx.settings.bounces > 0 && !ctx.cancelled)
