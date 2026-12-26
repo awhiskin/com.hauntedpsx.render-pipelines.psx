@@ -42,6 +42,8 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
 
         public SkyModeParameter skyMode = new SkyModeParameter(SkyMode.FogColor);
         public ClampedFloatParameter framebufferDitherWeight = new ClampedFloatParameter(1.0f, 0.0f, 1.0f);
+        /// <summary>The least dither the sky gets, even with the Precision Volume's framebuffer dither off.</summary>
+        public ClampedFloatParameter skyDither = new ClampedFloatParameter(0.0f, 0.0f, 1.0f);
         public Vector3Parameter skyRotation = new Vector3Parameter(Vector3.zero);
         protected override void OnEnable()
         {

@@ -171,6 +171,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
         public static readonly int _SkyboxTextureCube = Shader.PropertyToID("_SkyboxTextureCube");
         public static readonly int _SkyPixelCoordToWorldSpaceViewDirectionMatrix = Shader.PropertyToID("_SkyPixelCoordToWorldSpaceViewDirectionMatrix");
         public static readonly int _SkyFramebufferDitherWeight = Shader.PropertyToID("_SkyFramebufferDitherWeight");
+        public static readonly int _SkyDither = Shader.PropertyToID("_SkyDither");
         public static readonly int _SkyTiledLayersSkyHeightScaleInverse = Shader.PropertyToID("_SkyTiledLayersSkyHeightScaleInverse");
         public static readonly int _SkyTiledLayersSkyHorizonOffset = Shader.PropertyToID("_SkyTiledLayersSkyHorizonOffset");
         public static readonly int _SkyTiledLayersSkyColorLayer0 = Shader.PropertyToID("_SkyTiledLayersSkyColorLayer0");

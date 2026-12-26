@@ -23,6 +23,7 @@ Shader "Hidden/HauntedPS1/Sky"
     float4 _SkyColor;
     float4x4 _SkyWorldRay;
     float _SkyFramebufferDitherWeight;
+    float _SkyDither;
     float4x4 _SkyPixelCoordToWorldSpaceViewDirectionMatrix;
 
     TEXTURECUBE(_SkyboxTextureCube);
@@ -193,7 +194,11 @@ Shader "Hidden/HauntedPS1/Sky"
             return color;
         }
 
+    #if !defined(_SKY_MODE_SKYBOX)
+        // A skybox keeps its full precision until the framebuffer step below. Rounded here, that step's dither
+        // would have nothing left to smooth.
         color.rgb = floor(color.rgb * _PrecisionColor.rgb + 0.5f) * _PrecisionColorInverse.rgb;
+    #endif
         color.rgb = SRGBToLinear(color.rgb);
         color.rgb *= color.a;
 
@@ -211,7 +216,7 @@ Shader "Hidden/HauntedPS1/Sky"
 
         // Convert the final color value to 5:6:5 color space (default) - this will actually be whatever color space the user specified in the Precision Volume Override.
         // This emulates a the limited bit-depth frame buffer.
-        color.rgb = ComputeFramebufferDiscretization(color.rgb, positionSS, _SkyFramebufferDitherWeight, _PrecisionColor.rgb, _PrecisionColorInverse.rgb);
+        color.rgb = ComputeFramebufferDiscretizationAbsolute(color.rgb, positionSS, max(_FramebufferDither * _SkyFramebufferDitherWeight, _SkyDither), _PrecisionColor.rgb, _PrecisionColorInverse.rgb);
     #endif
 
         return color;

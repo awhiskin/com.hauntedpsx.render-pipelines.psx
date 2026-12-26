@@ -70,10 +70,10 @@ float3 NoiseDitherRemapTriangularDistribution(float3 v)
     );
 }
 
-float3 ComputeFramebufferDiscretization(float3 color, float2 positionSS, float ditherWeight, float3 precisionColor, float3 precisionColorInverse)
+// framebufferDitherWeight is the final amount of dither, whatever the Precision Volume's framebuffer dither is set to.
+float3 ComputeFramebufferDiscretizationAbsolute(float3 color, float2 positionSS, float framebufferDitherWeight, float3 precisionColor, float3 precisionColorInverse)
 {
     float framebufferDither = 0.5f;
-    float framebufferDitherWeight = _FramebufferDither * ditherWeight;
     if (framebufferDitherWeight > 0.0f)
     {
         uint2 framebufferDitherTexelCoord = (uint2)floor(frac(positionSS * _FramebufferDitherScaleAndInverse.yy * _FramebufferDitherSize.zw) * _FramebufferDitherSize.xy);
@@ -82,6 +82,11 @@ float3 ComputeFramebufferDiscretization(float3 color, float2 positionSS, float d
         framebufferDither = lerp(0.5f, framebufferDither, framebufferDitherWeight);
     }
     return floor(color.xyz * precisionColor + framebufferDither) * precisionColorInverse;
+}
+
+float3 ComputeFramebufferDiscretization(float3 color, float2 positionSS, float ditherWeight, float3 precisionColor, float3 precisionColorInverse)
+{
+    return ComputeFramebufferDiscretizationAbsolute(color, positionSS, _FramebufferDither * ditherWeight, precisionColor, precisionColorInverse);
 }
 
 float3 ComputeFramebufferDiscretization(float3 color, float2 positionSS, float3 precisionColor, float3 precisionColorInverse)

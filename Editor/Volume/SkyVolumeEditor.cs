@@ -16,6 +16,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Editor
     {
         SerializedDataParameter m_SkyMode;
         SerializedDataParameter m_FramebufferDitherWeight;
+        SerializedDataParameter m_SkyDither;
         SerializedDataParameter m_SkyRotation;
         SerializedDataParameter m_TextureFilterMode;
 
@@ -42,6 +43,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Editor
 
             m_SkyMode = Unpack(o.Find(x => x.skyMode));
             m_FramebufferDitherWeight = Unpack(o.Find(x => x.framebufferDitherWeight));
+            m_SkyDither = Unpack(o.Find(x => x.skyDither));
             m_SkyRotation = Unpack(o.Find(x => x.skyRotation));
             m_TextureFilterMode = Unpack(o.Find(x => x.textureFilterMode));
 
@@ -68,6 +70,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Editor
         {
             PropertyField(m_SkyMode, EditorGUIUtility.TrTextContent("Sky Mode", "Controls the mode the sky is rendered in.\nFog Color fills the sky with the fog color defined in the Fog Volume. Useful for smooth blending between fog and sky.\nBackground Color fills the sky with the background color defined on your Camera.\nSkybox fills the sky with the Skybox Texture specified on this SkyVolume.\nTiled Layers renders the sky using two 2D textures, projected onto an ellipsoid, tiled, scrolled, and blended. Useful for emulating Quake-era skys."));
             PropertyField(m_FramebufferDitherWeight, EditorGUIUtility.TrTextContent("Framebuffer Dither Weight", "Controls the amount of dither applied to the sky between precision steps. A value of 0.0 will apply no dither to the sky. A value of 1.0 will apply the maximum amount of dither specified in the PrecisionVolume settings."));
+            PropertyField(m_SkyDither, EditorGUIUtility.TrTextContent("Sky Dither", "Dithers the sky on its own, even when Framebuffer Dither in the Precision Volume is 0. Smooths colour bands in a skybox. The sky uses this or the weighted framebuffer dither, whichever is stronger."));
 
             if (m_SkyMode.value.intValue == (int)SkyVolume.SkyMode.Skybox
                 || m_SkyMode.value.intValue == (int)SkyVolume.SkyMode.TiledLayers)

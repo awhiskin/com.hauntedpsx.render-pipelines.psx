@@ -1303,6 +1303,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                 }
 
                 cmd.SetGlobalFloat(PSXShaderIDs._SkyFramebufferDitherWeight, volumeSettings.framebufferDitherWeight.value);
+                cmd.SetGlobalFloat(PSXShaderIDs._SkyDither, volumeSettings.skyDither.value);
             }
         }
 
