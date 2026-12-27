@@ -24,6 +24,9 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
 
         readonly SpotCookieAtlas m_SpotCookies = new SpotCookieAtlas();
         Vector4[] m_AdditionalLightPositions;
+        // The same lights for held objects, and the world's to put back after them. Null when no light has a position of its own for them.
+        Vector4[] m_HeldLightPositions;
+        static Vector4[] s_WorldLights, s_HeldLights;
         Vector4[] m_AdditionalLightColors;
         Vector4[] m_AdditionalLightAttenuations;
         Vector4[] m_AdditionalLightSpotDirections;
@@ -63,6 +66,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
             using (new ProfilingScope(cmd, PSXProfilingSamplers.s_PushDynamicLightingParameters))
             {
                 m_MixedLightingSetup = MixedLightingSetup.None;
+                s_WorldLights = s_HeldLights = null;
 
                 // TODO: We always set the shadowmask global keyword to false here, and then optionally set it to true later.
                 // This makes it easier to implement given all of the early outs below, but it does mean they we set the keyword twice.
@@ -99,6 +103,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                 int cookieCount = 0;
 
                 int localBakeLights = 0;
+                bool heldLights = false;
                 for (int i = 0, lightIter = 0; i < cullingResults.visibleLights.Length && lightIter < dynamicLightsMaxCount; ++i)
                 {
                     VisibleLight light = cullingResults.visibleLights[i];
@@ -113,6 +118,12 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                             out m_AdditionalLightSpotDirections[lightIter],
                             out m_AdditionalLightOcclusionProbeChannels[lightIter]
                         );
+                        m_HeldLightPositions[lightIter] = m_AdditionalLightPositions[lightIter];
+                        if (light.lightType != LightType.Directional && light.light.TryGetComponent<PSXHeldLight>(out var held) && held.enabled)
+                        {
+                            m_HeldLightPositions[lightIter] = new Vector4(held.position.x, held.position.y, held.position.z, 1f);
+                            heldLights = true;
+                        }
                         // Spot direction w is a one-based projector index. Zero means unmasked.
                         if (cookieCount < SpotCookieAtlas.Capacity && light.lightType == LightType.Spot &&
                             light.light.cookie is Texture cookie && cookie &&
@@ -126,6 +137,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                     }
                 }
 
+                if (heldLights) (s_WorldLights, s_HeldLights) = (m_AdditionalLightPositions, m_HeldLightPositions);
                 m_SpotCookies.Bind(cmd);
                 cmd.SetGlobalVectorArray(PSXShaderIDs._AdditionalLightsPosition, m_AdditionalLightPositions);
                 cmd.SetGlobalVectorArray(PSXShaderIDs._AdditionalLightsColor, m_AdditionalLightColors);
@@ -160,6 +172,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
             if (m_AdditionalLightPositions == null || m_AdditionalLightPositions.Length < capacity)
             {
                 m_AdditionalLightPositions = new Vector4[capacity];
+                m_HeldLightPositions = new Vector4[capacity];
                 m_AdditionalLightColors = new Vector4[capacity];
                 m_AdditionalLightAttenuations = new Vector4[capacity];
                 m_AdditionalLightSpotDirections = new Vector4[capacity];

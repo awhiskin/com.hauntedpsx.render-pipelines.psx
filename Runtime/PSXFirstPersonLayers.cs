@@ -64,11 +64,13 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
         {
             camera.TryGetComponent<PSXFirstPersonLayers>(out var option);
             cmd.SetViewProjectionMatrices(camera.worldToCameraMatrix, option.Squeeze(camera.projectionMatrix));
+            if (s_HeldLights != null) cmd.SetGlobalVectorArray(PSXShaderIDs._AdditionalLightsPosition, s_HeldLights);
         }
 
         static void EndFirstPerson(CommandBuffer cmd, Camera camera)
         {
             cmd.SetViewProjectionMatrices(camera.worldToCameraMatrix, camera.projectionMatrix);
+            if (s_WorldLights != null) cmd.SetGlobalVectorArray(PSXShaderIDs._AdditionalLightsPosition, s_WorldLights);
         }
 
         static void PushFirstPerson(ScriptableRenderContext context, Camera camera, bool begin)
