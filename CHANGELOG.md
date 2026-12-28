@@ -11,6 +11,7 @@
 - The fork now targets Unity 6.4 (6000.4) with Render Pipelines Core 17.4.0. The Unity version notes in the upstream history apply to the original pipeline.
 - PSXLit, terrain and grass leave subpixel positioning to the rasteriser. Affine texture warping, geometry pushback and geometry precision overrides have been removed. Update custom shaders that use the old helpers to use `ApplyRasterPrecision` and perspective-correct interpolation.
 - The final blit replaces CRT simulation. Remove obsolete CRT overrides from volume profiles. Aspect fitting and vertical orientation are preserved.
+- Colour precision now defaults to seven bits per channel instead of 5:6:5. Profiles that don't override it will look smoother. To keep the PS1 look, override Colour Precision to 0.571 and Extra Green Precision to 0.333 in PrecisionVolume.
 - Cameras render at native resolution by default. To keep a low-resolution look, override the raster dimensions in CameraVolume and select a non-native aspect mode.
 
 ### Added
