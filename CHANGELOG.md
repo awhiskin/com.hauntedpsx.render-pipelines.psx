@@ -16,6 +16,7 @@
 
 ### Added
 
+- `PSXRenderPipeline.DrawingOverScene` lets a project draw over the finished world, before held see-through objects, depth of field, bloom and grading. Its shaders can load the frame's depth from `_PSXSceneDepth`.
 - **Sky Dither** in SkyVolume dithers the sky even when Framebuffer Dither is 0. It defaults to 0. Skybox colours now stay at full precision until the framebuffer step, so dither can smooth their bands.
 - PSX Water renders planar reflections, refraction and interactive wakes on horizontal surfaces. Cameras can enable 4× opaque MSAA before water and transparents.
 - EnvironmentVolume supplies a shared cubemap to water and opt-in PSXLit materials. Lerp blends reflections using the green channel of the gloss mask.

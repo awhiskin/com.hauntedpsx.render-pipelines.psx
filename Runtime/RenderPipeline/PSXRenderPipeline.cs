@@ -406,7 +406,8 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                             rasterizationWidth, rasterizationHeight);
                     if (visibleWater.Count != 0)
                         DrawWater(context, water, rasterizationRT, rasterizationDepthStencilRT, rasterizationWidth, rasterizationHeight);
-                    DrawMainTransparent(context, camera, ref cullingResults);
+                    DrawMainTransparent(context, camera, ref cullingResults, rasterizationRT, rasterizationDepthStencilRT,
+                        rasterizationWidth, rasterizationHeight);
                     if (isPSXQualityEnabled)
                         DrawDistortion(context, camera, rasterizationRT, rasterizationDepthStencilRT, rasterizationWidth, rasterizationHeight);
 
@@ -1486,10 +1487,12 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
             PushFirstPerson(context, camera, false);
         }
 
-        static void DrawMainTransparent(ScriptableRenderContext context, Camera camera, ref CullingResults cullingResults)
+        static void DrawMainTransparent(ScriptableRenderContext context, Camera camera, ref CullingResults cullingResults,
+            RTHandle color, RTHandle depth, int width, int height)
         {
             int held = PSXFirstPersonLayers.For(camera);
             DrawTransparent(context, camera, PSXRenderQueue.k_RenderQueue_MainTransparent, ref cullingResults, camera.cullingMask & ~held);
+            DrawOverScene(context, camera, color, depth, width, height);
             if (held == 0) return;
             PushFirstPerson(context, camera, true);
             DrawTransparent(context, camera, PSXRenderQueue.k_RenderQueue_MainTransparent, ref cullingResults, held);
