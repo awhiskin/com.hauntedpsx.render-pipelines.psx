@@ -132,6 +132,14 @@ namespace HauntedPSX.RenderPipelines.PSX.Tests
                 // The same camera must also pick up runtime changes, including a null override.
                 material.SetFloat("_ReflectionBlendMode", 3);
                 Assert.AreEqual(mirror, Sample(first));
+                // Full shade changes nothing until the material asks for it.
+                material.SetVector("_VertexProbeParams", new Vector4(1, 0, 0, 1));
+                Assert.AreEqual(mirror, Sample(first));
+                material.SetFloat("_ReflectionShade", 1);
+                Assert.Less(Sample(first).g, .05f);
+                material.SetVector("_VertexProbeParams", Vector4.zero);
+                Assert.AreEqual(mirror, Sample(first));
+                material.SetFloat("_ReflectionShade", 0);
                 environment.strength.value = 0;
                 Assert.AreEqual(matte, Sample(first));
                 Assert.AreEqual(Vector4.zero, Shader.GetGlobalVector("_PSXEnvironmentParams"));

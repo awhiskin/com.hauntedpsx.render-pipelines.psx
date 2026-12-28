@@ -375,6 +375,10 @@ half4 LitPassFragment(Varyings i, FRONT_FACE_TYPE cullFace : FRONT_FACE_SEMANTIC
             reflection *= ApplyPrecisionColorToColorSRGB(float4(reflectionCubemap.rgb, 0.0f), precisionColor, precisionColorInverse).rgb;
         }
 
+        // The cubemap shows the open. Probe-lit objects can dim it by how much
+        // darker the baked light is where they stand.
+        reflection *= 1.0f - saturate(_ReflectionShade * _VertexProbeParams.x * _VertexProbeParams.w);
+
         if (_ReflectionBlendMode == PSX_REFLECTION_BLEND_MODE_ADDITIVE)
         {
             // Additive

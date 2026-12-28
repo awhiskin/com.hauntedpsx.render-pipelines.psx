@@ -51,6 +51,7 @@ float _SpecularStrength;
 float _SpecularPower;
 float _UseSceneEnvironment;
 float _ReflectionStrength;
+float _ReflectionShade;
 TEXTURECUBE(_ReflectionCubemap);
 SAMPLER(sampler_ReflectionCubemap);
 TEXTURE2D(_ReflectionTexture);

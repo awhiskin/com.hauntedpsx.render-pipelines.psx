@@ -25,7 +25,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Editor
         }
 
         MaterialProperty bloomEmission;
-        MaterialProperty glossMask, specular, specularColor, specularStrength, specularPower, reflectionStrength, useSceneEnvironment;
+        MaterialProperty glossMask, specular, specularColor, specularStrength, specularPower, reflectionStrength, reflectionShade, useSceneEnvironment;
 
         // collect properties from the material properties
         public override void FindProperties(MaterialProperty[] properties)
@@ -38,6 +38,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Editor
             specularPower = FindProperty("_SpecularPower", properties, false);
             useSceneEnvironment = FindProperty("_UseSceneEnvironment", properties, false);
             reflectionStrength = FindProperty("_ReflectionStrength", properties, false);
+            reflectionShade = FindProperty("_ReflectionShade", properties, false);
             detailMapping = FindProperty("_DetailMapping", properties, false);
             detailTex = FindProperty("_DetailTex", properties, false);
             detailContrast = FindProperty("_DetailContrast", properties, false);
@@ -96,6 +97,9 @@ namespace HauntedPSX.RenderPipelines.PSX.Editor
                         materialEditor.ShaderProperty(useSceneEnvironment, new GUIContent("Use Scene Environment",
                             "Sample EnvironmentVolume instead of the stored material cubemap. No scene map disables reflection."));
                     materialEditor.ShaderProperty(reflectionStrength, reflectionStrength.displayName);
+                    if (reflectionShade != null)
+                        materialEditor.ShaderProperty(reflectionShade, new GUIContent("Dim In Shade",
+                            "Darken reflections with the baked light on moving objects lit by probes. Meant for Additive and Lerp. Zero leaves them as bright as in the open."));
                 }
             PSXMaterialUtils.DrawTileOffset(materialEditor, mainTexProp);
             DrawDiffuseDetail();

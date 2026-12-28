@@ -6,7 +6,7 @@
         [HideInInspector][PerRendererData] _UseSceneLightmap("Use baked mesh lighting", Float) = 0
         [HideInInspector] _ReceiveBakeLights("Realtime local lights over bake", Float) = 0
         [HideInInspector] _VertexProbeLighting("Ambient RGB and sun visibility", Vector) = (0,0,0,1)
-        [HideInInspector] _VertexProbeParams("Probe blend and sun key", Vector) = (0,0,0,0)
+        [HideInInspector] _VertexProbeParams("Probe blend, sun key and shade", Vector) = (0,0,0,0)
         [Enum(Off,0,Mesh UV,1,World Triplanar,2)] _DetailMapping("Detail Mapping", Float) = 0
         _DetailTex("Greyscale Detail", 2D) = "gray" {}
         _DetailContrast("Detail Contrast", Range(0, 1)) = 0.25
@@ -32,6 +32,7 @@
         _SpecularPower("Highlight Power", Range(1, 128)) = 32
         [ToggleUI] _UseSceneEnvironment("Use Scene Environment", Float) = 0
         _ReflectionStrength("Reflection Strength", Range(0, 1)) = 1
+        _ReflectionShade("Dim Reflections In Shade", Range(0, 1)) = 0
         _ReflectionCubemap("_ReflectionCubemap", Cube) = "black" {}
         _ReflectionTexture("_ReflectionTexture", 2D) = "white" {}
         _ReflectionColor("_ReflectionColor", Color) = (1,1,1,1)
