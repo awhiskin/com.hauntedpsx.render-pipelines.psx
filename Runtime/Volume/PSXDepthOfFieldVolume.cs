@@ -20,6 +20,9 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
         [Tooltip("Size of the near blur, as a percentage of the picture's height.")]
         public ClampedFloatParameter nearRadius = new ClampedFloatParameter(1.5f, 0f, 5f);
 
+        [Tooltip("Size of a small blur for the sharp part of objects on PSXFirstPersonLayers, as a percentage of the picture's height. It needs the near or far blur on.")]
+        public ClampedFloatParameter heldRadius = new ClampedFloatParameter(0f, 0f, 1f);
+
         [Header("Far")]
         [Tooltip("How much of the blur shows in the distance. Zero skips it.")]
         public ClampedFloatParameter farStrength = new ClampedFloatParameter(0f, 0f, 1f);

@@ -20,6 +20,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
         static readonly int DofNearRange = Shader.PropertyToID("_PSXDofNearRange");
         static readonly int DofFarRange = Shader.PropertyToID("_PSXDofFarRange");
         static readonly int DofBands = Shader.PropertyToID("_PSXDofBands");
+        static readonly int DofHeldSoft = Shader.PropertyToID("_PSXDofHeldSoft");
         static readonly int DofRadius = Shader.PropertyToID("_PSXDofRadius");
 
         void DrawDepthOfField(CommandBuffer cmd, Camera camera, RTHandle color, RTHandle depth, int width, int height)
@@ -47,6 +48,15 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
             // Detach depth before sampling it.
             cmd.SetRenderTarget(color.rt);
             cmd.SetGlobalTexture(DofDepth, depth.rt, RenderTextureSubElement.Depth);
+
+            float soft = settings.heldRadius.value * 0.01f * height;
+            if (held && soft > 0.2f) // or it's too small to show
+            {
+                cmd.SetGlobalVector(DofHeldSoft, new Vector4(soft * width / (height * camera.aspect), soft, 0f, 0f));
+                SetViewport(cmd, color);
+                cmd.DrawMesh(fullscreenMesh, Matrix4x4.identity, depthOfFieldMaterial, 0, 6);
+                cmd.CopyTexture(color.rt, 0, 0, 0, 0, width, height, DofScene, 0, 0, 0, 0);
+            }
 
             // Colour is weighted by how blurred each pixel is, so sharp objects never smear into the blur around them.
             var format = SystemInfo.IsFormatSupported(GraphicsFormat.R16G16B16A16_SFloat, GraphicsFormatUsage.Render)

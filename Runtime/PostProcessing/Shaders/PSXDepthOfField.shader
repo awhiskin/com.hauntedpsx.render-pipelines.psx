@@ -17,6 +17,7 @@ Shader "Hidden/HauntedPS1/PSX Depth Of Field"
     float4 _PSXDofFarRange;
     float _PSXDofBands;
     float4 _PSXDofRadius;
+    float4 _PSXDofHeldSoft;  // size of the held objects' own small blur, in pixels
 
     float4 Vertex(float4 vertex : POSITION) : SV_POSITION
     {
@@ -38,6 +39,15 @@ Shader "Hidden/HauntedPS1/PSX Depth Of Field"
             lens = _PSXDofHeldLens.xy;
         }
         return lens.x * lens.y / (lens.x + d * (lens.y - lens.x));
+    }
+
+    bool Held(int2 pixel)
+    {
+        float d = LOAD_TEXTURE2D(_PSXDofDepth, pixel).r;
+        #if !UNITY_REVERSED_Z
+            d = 1 - d;
+        #endif
+        return _PSXDofHeldLens.z > 0 && d > 1 - _PSXDofHeldLens.z;
     }
 
     float Amount(float distance, float4 range)
@@ -90,6 +100,36 @@ Shader "Hidden/HauntedPS1/PSX Depth Of Field"
             + SAMPLE_TEXTURE2D_LOD(_PSXDofSource, sampler_LinearClamp, uv - d, 0)
             + SAMPLE_TEXTURE2D_LOD(_PSXDofSource, sampler_LinearClamp, uv + float2(d.x, -d.y), 0)
             + SAMPLE_TEXTURE2D_LOD(_PSXDofSource, sampler_LinearClamp, uv + float2(-d.x, d.y), 0));
+    }
+
+    // A small blur of the part of a held object that the near blur leaves sharp, like a front sight. What's beyond stays sharp.
+    float4 SoftenHeld(float4 pos : SV_POSITION) : SV_Target
+    {
+        int2 pixel = int2(pos.xy), last = int2(_PSXDofSize.xy) - 1;
+        float4 held = 0, beyond = 0;
+        float4 c = 0;
+        bool isHeld = false;
+        for (int y = -3; y <= 3; ++y)
+        for (int x = -3; x <= 3; ++x)
+        {
+            int2 at = clamp(pixel + int2(x, y), 0, last);
+            float4 colour = float4(LOAD_TEXTURE2D(_PSXDofScene, at).rgb, 1);
+            bool holds = Held(at);
+            // Its near end is blurred later on, and mustn't leave a line round itself here.
+            bool near = holds && Amount(Distance(at), _PSXDofNearRange) > 0.25;
+            if (x == 0 && y == 0)
+            {
+                c = colour;
+                isHeld = holds;
+            }
+            float2 away = float2(x, y) / _PSXDofHeldSoft.xy;
+            float weight = near ? 0 : exp(-2 * dot(away, away));
+            if (holds) held += colour * weight;
+            else beyond += colour * weight;
+        }
+        if (held.a <= 0 || isHeld && Amount(Distance(pixel), _PSXDofNearRange) > 0.25) return c;
+        float3 behind = isHeld && beyond.a > 0 ? beyond.rgb / beyond.a : c.rgb;
+        return float4(lerp(behind, held.rgb / held.a, held.a / (held.a + beyond.a)), 1);
     }
 
     float4 Composite(float4 pos : SV_POSITION) : SV_Target
@@ -174,6 +214,16 @@ Shader "Hidden/HauntedPS1/PSX Depth Of Field"
             #pragma target 3.5
             #pragma vertex Vertex
             #pragma fragment Composite
+            ENDHLSL
+        }
+        Pass
+        {
+            Name "Soften Held"
+            ColorMask RGB
+            HLSLPROGRAM
+            #pragma target 3.5
+            #pragma vertex Vertex
+            #pragma fragment SoftenHeld
             ENDHLSL
         }
     }
