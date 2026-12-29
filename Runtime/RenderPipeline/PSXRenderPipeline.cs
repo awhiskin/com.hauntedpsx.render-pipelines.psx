@@ -423,6 +423,16 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                         if (grade) DrawColorGrading(cmd, rasterizationRT, rasterizationDepthStencilRT, rasterizationWidth, rasterizationHeight);
                     }
                     TryDrawAccumulationMotionBlurPreUIOverlay(psxCamera, cmd, accumulationMotionBlurMaterial, copyColorRespectFlipYMaterial);
+#if UNITY_EDITOR
+                    // World gizmos need scene depth before the UI clears it for the held weapon.
+                    if (UnityEditor.Handles.ShouldRenderGizmos())
+                    {
+                        context.ExecuteCommandBuffer(cmd);
+                        cmd.Clear();
+                        context.DrawGizmos(camera, GizmoSubset.PreImageEffects);
+                        context.DrawGizmos(camera, GizmoSubset.PostImageEffects);
+                    }
+#endif
                     PushPreUIOverlayParameters(camera, cmd);
                     context.ExecuteCommandBuffer(cmd);
                     CommandBufferPool.Release(cmd);
@@ -431,9 +441,6 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                     DrawUIOverlayTransparent(context, camera, ref cullingResults);
 
                     DrawLegacyCanvasUI(context, camera, ref cullingResults);
-
-                    DrawGizmos(context, camera, GizmoSubset.PreImageEffects);
-                    DrawGizmos(context, camera, GizmoSubset.PostImageEffects);
                 }
 
                 cmd = CommandBufferPool.Get(PSXStringConstants.s_CommandBufferRenderPostProcessStr);
@@ -1896,14 +1903,6 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
             MaterialPropertyBlock properties = null, int shaderPassId = 0)
         {
             cmd.DrawMesh(PSXRenderPipeline.fullscreenMesh, Matrix4x4.identity, material);
-        }
-
-        static void DrawGizmos(ScriptableRenderContext context, Camera camera, GizmoSubset gizmoSubset)
-        {
-#if UNITY_EDITOR
-            if (UnityEditor.Handles.ShouldRenderGizmos())
-                context.DrawGizmos(camera, gizmoSubset);
-#endif
         }
 
         public static RenderTextureFormat GetFrameBufferRenderTextureFormatHDR(out bool hdrIsSupported)
