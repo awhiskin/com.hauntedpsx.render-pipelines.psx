@@ -317,8 +317,12 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
             }
         }
 
+        // Optional CPU timing boundaries for the game's hitch recorder.
+        public static event System.Action<string> TracePhase;
+
         void RenderCamera(ScriptableRenderContext context, Camera camera)
         {
+            TracePhase?.Invoke("PSX.Setup");
             VolumeManager.instance.Update(camera.transform, camera.cullingMask);
             bool isPSXQualityEnabled = EvaluateIsPSXQualityEnabledFromVolume() && CoreUtils.ArePostProcessesEnabled(camera);
             // Projected shadows and other begin-camera listeners must see the same lens as culling.
@@ -332,7 +336,9 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                 out Vector4 cameraAspectModeUVScaleBias, isPSXQualityEnabled);
             try
             {
+                TracePhase?.Invoke("PSX.BeginCamera");
                 BeginCameraRendering(context, camera);
+                TracePhase?.Invoke("PSX.PrepareBuffers");
                 DrawSceneViewUI(camera);
                 if (!camera.TryGetCullingParameters(camera.stereoEnabled, out var cullingParameters)) return;
 
@@ -359,12 +365,15 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                 // Disable reflection probes as they are currently not part of the psx render pipeline.
                 cullingParameters.cullingOptions &= ~CullingOptions.NeedsReflectionProbes;
 
+                TracePhase?.Invoke("PSX.WaterSetup");
                 var water = PrepareWater(context, camera, overlay, rasterizationWidth, rasterizationHeight,
                     isPSXQualityEnabled, cullingParameters.cullingOptions, fog, fogEnabled, needsSun);
+                TracePhase?.Invoke("PSX.Cull");
                 CullingResults cullingResults = context.Cull(ref cullingParameters);
 
                 // Setup camera for rendering (sets render target, view/projection matrices and other
                 // per-camera built-in shader variables).
+                TracePhase?.Invoke("PSX.LightingAndSky");
                 context.SetupCameraProperties(camera);
 
                 bool hdrIsSupported = false;
@@ -391,6 +400,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                     context.ExecuteCommandBuffer(cmd);
                     CommandBufferPool.Release(cmd);
 
+                    TracePhase?.Invoke("PSX.EmissionAndBackground");
                     PrepareEmissionBloom(context, camera, cullingResults, rasterizationDepthStencilRT, isPSXQualityEnabled);
                     DrawBackgroundOpaque(context, camera, ref cullingResults);
                     DrawBackgroundTransparent(context, camera, ref cullingResults);
@@ -400,10 +410,12 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                     context.ExecuteCommandBuffer(cmd);
                     CommandBufferPool.Release(cmd);
 
+                    TracePhase?.Invoke("PSX.Opaque");
                     DrawOpaqueWithDecals(context, camera, ref cullingResults, rasterizationRT, rasterizationDepthStencilRT, msaa);
                     if (msaa)
                         ResolveOpaqueMSAA(context, camera, ref cullingResults, rasterizationRT, rasterizationDepthStencilRT,
                             rasterizationWidth, rasterizationHeight);
+                    TracePhase?.Invoke("PSX.WaterAndTransparent");
                     if (visibleWater.Count != 0)
                         DrawWater(context, water, rasterizationRT, rasterizationDepthStencilRT, rasterizationWidth, rasterizationHeight);
                     DrawMainTransparent(context, camera, ref cullingResults, rasterizationRT, rasterizationDepthStencilRT,
@@ -411,6 +423,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                     if (isPSXQualityEnabled)
                         DrawDistortion(context, camera, rasterizationRT, rasterizationDepthStencilRT, rasterizationWidth, rasterizationHeight);
 
+                    TracePhase?.Invoke("PSX.PostProcessing");
                     cmd = CommandBufferPool.Get(PSXStringConstants.s_CommandBufferRenderPreUIOverlayStr);
                     if (isPSXQualityEnabled)
                     {
@@ -433,6 +446,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                         context.DrawGizmos(camera, GizmoSubset.PostImageEffects);
                     }
 #endif
+                    TracePhase?.Invoke("PSX.UI");
                     PushPreUIOverlayParameters(camera, cmd);
                     context.ExecuteCommandBuffer(cmd);
                     CommandBufferPool.Release(cmd);
@@ -443,6 +457,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                     DrawLegacyCanvasUI(context, camera, ref cullingResults);
                 }
 
+                TracePhase?.Invoke("PSX.FinalOutput");
                 cmd = CommandBufferPool.Get(PSXStringConstants.s_CommandBufferRenderPostProcessStr);
                 {
                     TryDrawAccumulationMotionBlurPostUIOverlay(psxCamera, cmd, accumulationMotionBlurMaterial);
@@ -458,8 +473,10 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                 
                 context.ExecuteCommandBuffer(cmd);
                 CommandBufferPool.Release(cmd);
+                TracePhase?.Invoke("PSX.Submit");
                 context.Submit();
 
+                TracePhase?.Invoke("PSX.Finish");
                 psxCamera.UpdateEndFrame();
             }
             finally
@@ -469,6 +486,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                     camera.ResetAspect();
                     if (customAspect) camera.aspect = originalAspect;
                 }
+                TracePhase?.Invoke("PSX.EndCamera");
                 EndCameraRendering(context, camera);
             }
         }
