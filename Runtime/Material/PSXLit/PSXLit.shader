@@ -2,6 +2,7 @@
 {
     Properties
     {
+        [HideInInspector] _SunPerPixel("Live sun for each pixel", Float) = 0.0
         [HideInInspector][PerRendererData] _SceneLightmap("Baked mesh lighting", 2D) = "white" {}
         [HideInInspector][PerRendererData] _UseSceneLightmap("Use baked mesh lighting", Float) = 0
         [HideInInspector] _ReceiveBakeLights("Realtime local lights over bake", Float) = 0
@@ -82,6 +83,7 @@
             ColorMask[_ColorMask]
 
             HLSLPROGRAM
+            #define PSX_SUN_ON_MOVERS
             // Required to compile gles 2.0 with standard srp library
             #pragma prefer_hlslcc gles
             #pragma exclude_renderers d3d11_9x

@@ -31,6 +31,8 @@ half SpotCookie(float3 positionWS, int projector)
 #endif
 
 // Abstraction over Light shading data.
+#include "Packages/com.hauntedpsx.render-pipelines.psx/Runtime/ShaderLibrary/SunShadows.hlsl"
+
 struct Light
 {
     half3 direction;
@@ -145,6 +147,11 @@ Light GetAdditionalPerObjectLight(int perObjectLightIndex, float3 positionWS, ha
         if (lightPositionWS.w == 0 && all(occlusionProbeChannels.zw == _VertexProbeParams.yz))
             visibility = lerp(visibility, _VertexProbeLighting.a, _VertexProbeParams.x);
 #endif
+#if defined(PSX_SUN_ON_MOVERS)
+        // People and vehicles. Not past each other, or each would shade itself.
+        UNITY_BRANCH if (_LiveSunOn > 0.5 && lightPositionWS.w == 0)
+            visibility = SunPastStill(positionWS, 0);
+#endif
         attenuation *= visibility;
     }
     
@@ -182,6 +189,9 @@ Light GetAdditionalPerObjectLight(int perObjectLightIndex, float3 positionWS, ha
 // This abstract the underlying data implementation for storing lights/light indices
 int GetPerObjectLightIndex(uint index)
 {
+#if defined(PSX_ALL_LIGHTS)
+    return (int)index;
+#endif
 /////////////////////////////////////////////////////////////////////////////////////////////
 // Structured Buffer Path                                                                   /
 //                                                                                          /
@@ -235,7 +245,12 @@ uint GetAdditionalLightsCount()
     // TODO: we need to expose in SRP api an ability for the pipeline cap the amount of lights
     // in the culling. This way we could do the loop branch with an uniform
     // This would be helpful to support baking exceeding lights in SH as well
+#if defined(PSX_ALL_LIGHTS)
+    // For a draw that isn't one renderer, so Unity has no lights picked out for it.
+    return (uint)(int)max(0.0, _AdditionalLightsCount.w);
+#else
     return (uint)(int)max(0.0, min(_AdditionalLightsCount.x, unity_LightData.y));
+#endif
 }
 
 half3 LightingLambert(half3 lightColor, half3 lightDir, half3 normal)

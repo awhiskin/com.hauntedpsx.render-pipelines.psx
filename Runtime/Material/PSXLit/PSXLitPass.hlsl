@@ -285,12 +285,24 @@ half4 LitPassFragment(Varyings i, FRONT_FACE_TYPE cullFace : FRONT_FACE_SEMANTIC
         if (_LightingIsEnabled > 0.5f)
         {
             float3 baked = SAMPLE_TEXTURE2D(_SceneLightmap, sampler_SceneLightmap, i.lightmapUV).rgb;
-            float3 lighting = baked * _VertexColorLightingMultiplier;
+            float3 lighting = baked * _VertexColorLightingMultiplier + LiveSun(i.positionWS, normalWS);
             if (_ReceiveBakeLights > 0.5f)
                 lighting += BakeLocalLighting(i.positionWS, normalWS);
             color.rgb *= ApplyLightingClampModeToLighting(lighting);
         }
     }
+#if defined(PSX_SUN_ON_MOVERS)
+    else if (_SunPerPixel > 0.5f && _LiveSunOn > 0.5f)
+    {
+        // Props that are left out of the bake, so that copies can share a draw and any of them can go.
+        if (_LightingIsEnabled > 0.5f)
+        {
+            float3 lighting = _VertexProbeLighting.rgb * (1.0f + 0.5f * normalWS.y) + LiveSun(i.positionWS, normalWS)
+                + BakeLocalLighting(i.positionWS, normalWS);
+            color.rgb *= ApplyLightingClampModeToLighting(lighting);
+        }
+    }
+#endif
     else
     {
         float3 lighting = EvaluateLightingPerPixel(i.positionWS, normalWS, i.lighting, i.lightmapUV);

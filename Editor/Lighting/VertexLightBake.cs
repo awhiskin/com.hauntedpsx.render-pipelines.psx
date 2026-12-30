@@ -254,7 +254,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting.Editor
             {
                 // A ProBuilder mesh drawn by its baked copy has its own renderer off; light the mesh, not the copy.
                 if (r.TryGetComponent<VertexLitProxy>(out _)) continue;
-                if (r.enabled || (r.TryGetComponent<VertexLitMesh>(out var lit) && lit.proxy != null)) renderers.Add(r);
+                if (r.enabled || (r.TryGetComponent<VertexLitMesh>(out var lit) && (lit.proxy != null || lit.merged))) renderers.Add(r);
             }
             if (ctx.settings.texelsPerMetre > 0f) FitLightmapBudget(ctx, renderers);
             foreach (var r in renderers)
@@ -288,10 +288,19 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting.Editor
             ctx.Lap("prepare");
 
             lights ??= SceneLights(baker.gameObject.scene);
+            var liveSun = baker.liveSun ? ProbeSun(baker, lights) : null;
+            float3[] sunlight = null;
             for (int i = 0; i < lights.Count && !ctx.cancelled; i++)
+            {
+                var before = lights[i] == liveSun ? ctx.direct.ToArray() : null;
                 await DirectLight(ctx, lights[i], i);
+                if (before == null) continue;
+                sunlight = ctx.direct.ToArray();
+                for (int k = 0; k < sunlight.Length; k++) sunlight[k] -= before[k];
+            }
             if (ctx.cancelled) return null;
             await ctx.Work(() => Smooth(ctx.direct, ctx.weld)); // seams only: sunlight and shadow edges stay sharp
+            if (sunlight != null) await ctx.Work(() => ctx.weld.Apply(sunlight)); // it's taken off again at the end
             ctx.Lap("shadows");
 
             if (!ctx.cancelled) await SkyLight(ctx);
@@ -318,6 +327,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting.Editor
                 ctx.Lap($"bounce {pass}");
             }
 
+            if (sunlight != null && !ctx.cancelled) await ctx.Work(() => LeaveOut(ctx, sunlight));
             if (ctx.Stop("Preparing baked textures and streams", 0)) return null;
 
             var result = new Result
@@ -331,6 +341,49 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting.Editor
             ctx.copies.Clear(); // ownership passes to the result
             result.seconds = clock.Elapsed.TotalSeconds;
             return result;
+        }
+
+        /// <summary>Takes the sun's own light off again. Everything has already reflected it. The ground's soft light is then blurred over some 8 m.</summary>
+        static void LeaveOut(Context ctx, float3[] sunlight)
+        {
+            const int reach = 4;
+            foreach (var s in ctx.surfaces)
+            {
+                for (int i = s.offset; i < s.offset + s.count; i++) ctx.previous[i] = math.max(0, ctx.previous[i] - sunlight[i]);
+                if (!ReferenceEquals(s.renderer, null)) continue;
+                int n = s.gridSize;
+                var from = new float3[s.count];
+                var open = new float[s.count]; // hardly any of what's under a floor, or it would darken the ground outside
+                for (int i = 0; i < s.count; i++)
+                {
+                    from[i] = ctx.previous[s.offset + i];
+                    open[i] = math.csum(ctx.sky[s.offset + i]) > 0.02f ? 1f : 0.02f;
+                }
+                for (int turn = 0; turn < 2; turn++)
+                {
+                    var read = from;
+                    var to = new float3[s.count];
+                    int step = turn == 0 ? 1 : n;
+                    Parallel.For(0, n, y =>
+                    {
+                        for (int x = 0; x < n; x++)
+                        {
+                            int i = y * n + x, along = turn == 0 ? x : y;
+                            float3 sum = 0;
+                            float all = 0;
+                            for (int k = math.max(-reach, -along); k <= math.min(reach, n - 1 - along); k++)
+                            {
+                                float w = math.exp(-k * k / 5f) * open[i + k * step];
+                                sum += read[i + k * step] * w;
+                                all += w;
+                            }
+                            to[i] = sum / all;
+                        }
+                    });
+                    from = to;
+                }
+                for (int i = 0; i < s.count; i++) ctx.previous[s.offset + i] = from[i];
+            }
         }
 
         static void CollectLighting(Context ctx, Result result)

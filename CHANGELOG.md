@@ -16,6 +16,10 @@
 
 ### Added
 
+- **Live Sun** on the Vertex Light Baker leaves the sun's own light out of meshes and terrain, and the **Sun Shadows** component adds it with live shadows. What stands still is drawn once, with copies of a mesh in one draw, and again when `SunShadows.Again` says something has come or gone. What moves needs `SunShadows.Add`. Foliage and custom shaders that read `_BakedLightingTex` have to add `LiveSun` from SunShadows.hlsl.
+- `SunShadows.Changed(scene)` draws the shadows of what stands still again, for when part of the map has changed shape.
+- `LightmapMerge.Merge` joins a finished lightmap bake into a few meshes with one shared lightmap.
+- Shaders for draws that aren't a single renderer can define `PSX_ALL_LIGHTS` to use every visible light, as Unity only picks lights for renderers.
 - `PSXRenderPipeline.DrawingOverScene` lets a project draw over the finished world, before held see-through objects, depth of field, bloom and grading. Its shaders can load the frame's depth from `_PSXSceneDepth`.
 - **Sky Dither** in SkyVolume dithers the sky even when Framebuffer Dither is 0. It defaults to 0. Skybox colours now stay at full precision until the framebuffer step, so dither can smooth their bands.
 - PSX Water renders planar reflections, refraction and interactive wakes on horizontal surfaces. Cameras can enable 4× opaque MSAA before water and transparents.

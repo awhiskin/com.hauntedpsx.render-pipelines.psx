@@ -3,6 +3,10 @@
 
 #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Common.hlsl"
 #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Macros.hlsl"
+#if defined(INSTANCING_ON)
+// Needed early: says whether the platform can instance, which decides where the probe light goes below.
+#include "Packages/com.hauntedpsx.render-pipelines.psx/Runtime/ShaderLibrary/ShaderVariables.hlsl"
+#endif
 
 #if defined(_REFLECTION_ON)
 TEXTURECUBE(_PSXEnvironmentCube);
@@ -26,9 +30,12 @@ float4 _MainColor;
 TEXTURE2D(_SceneLightmap);
 SAMPLER(sampler_SceneLightmap);
 float _UseSceneLightmap;
+float _SunPerPixel;
 float _ReceiveBakeLights;
+#if !defined(UNITY_INSTANCING_ENABLED)
 float4 _VertexProbeLighting;
 float4 _VertexProbeParams;
+#endif
 TEXTURE2D(_EmissionTexture);
 SAMPLER(sampler_EmissionTexture);
 float3 _EmissionColor;
@@ -70,5 +77,16 @@ int _ObjectId;
 int _PassValue;
 
 CBUFFER_END
+
+#if defined(UNITY_INSTANCING_ENABLED)
+// Each copy drawn together keeps the probe light from its own property block.
+// Read these only after UNITY_SETUP_INSTANCE_ID, in the fragment stage as well.
+UNITY_INSTANCING_BUFFER_START(PSXProbeLight)
+    UNITY_DEFINE_INSTANCED_PROP(float4, _VertexProbeLighting)
+    UNITY_DEFINE_INSTANCED_PROP(float4, _VertexProbeParams)
+UNITY_INSTANCING_BUFFER_END(PSXProbeLight)
+#define _VertexProbeLighting UNITY_ACCESS_INSTANCED_PROP(PSXProbeLight, _VertexProbeLighting)
+#define _VertexProbeParams UNITY_ACCESS_INSTANCED_PROP(PSXProbeLight, _VertexProbeParams)
+#endif
 
 #endif

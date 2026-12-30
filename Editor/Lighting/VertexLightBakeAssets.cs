@@ -527,7 +527,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting.Editor
             foreach (var lit in VertexLightBake.FindAll<VertexLitMesh>(FindObjectsInactive.Include))
             {
                 if (lit.gameObject.scene != scene) continue;
-                if (lit.proxy != null) RemoveProxy(lit);
+                if (lit.proxy != null || lit.merged) RemoveProxy(lit);
                 if (lit.TryGetComponent<MeshRenderer>(out var renderer) && renderer.additionalVertexStreams != null)
                 {
                     renderer.additionalVertexStreams = null;
@@ -542,9 +542,14 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting.Editor
                 }
                 Object.DestroyImmediate(lit);
             }
-            // Copies left without their VertexLitMesh (say, one deleted by hand).
+            // Joined copies, and any left without their VertexLitMesh (say, one deleted by hand).
             foreach (var proxy in VertexLightBake.FindAll<VertexLitProxy>(FindObjectsInactive.Include))
-                if (proxy.gameObject.scene == scene) Object.DestroyImmediate(proxy.gameObject);
+                if (proxy.gameObject.scene == scene)
+                {
+                    var holder = proxy.transform.parent;
+                    Object.DestroyImmediate(proxy.gameObject);
+                    if (holder && holder.name == "Merged" && holder.childCount == 0) Object.DestroyImmediate(holder.gameObject);
+                }
         }
 
         /// <summary>

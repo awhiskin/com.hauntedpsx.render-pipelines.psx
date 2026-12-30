@@ -11,6 +11,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting
         [SerializeField, HideInInspector] Texture2D lightmap;
         [SerializeField, HideInInspector] bool receiveLocalLights = true;
         public Texture2D Lightmap => lightmap;
+        public bool ReceivesLocalLights => receiveLocalLights;
 
         // Property blocks are not serialized. Rebind the scene's texture on load without
         // modifying materials shared with other instances, scenes or vertex bakes.

@@ -19,6 +19,9 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting
         [Tooltip("Child drawing the lightmapped or grid-cut copy in place of this renderer.")]
         public GameObject proxy;
 
+        [Tooltip("Drawn as part of a larger mesh, joined with others after the bake. Changing this mesh shows only after the next one.")]
+        public bool merged;
+
         [Tooltip("Fingerprint of the mesh the proxy was cut from: when the mesh no longer matches, the proxy is dropped.")]
         public int sourceHash;
     }

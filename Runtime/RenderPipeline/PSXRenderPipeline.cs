@@ -1567,7 +1567,8 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
             cmd.SetGlobalInt(PSXShaderIDs._PSXDecalPass, 1);
             context.ExecuteCommandBuffer(cmd);
             cmd.Clear();
-            DrawMainOpaque(context, camera, ref cullingResults, receivers);
+            var near = CullToDecals(context, camera, ref cullingResults);
+            DrawMainOpaque(context, camera, ref near, receivers);
 
             using (new ProfilingScope(cmd, PSXProfilingSamplers.s_DrawDecals))
             {
@@ -1604,6 +1605,52 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
             // Excluded objects still occlude the marked surface, but never receive its decals.
             if (ignored != 0)
                 DrawMainOpaque(context, camera, ref cullingResults, ignored);
+        }
+
+        // Decals only read the depth of what's behind their own boxes, so leave everything else out of the depth pass.
+        CullingResults CullToDecals(ScriptableRenderContext context, Camera camera, ref CullingResults everything)
+        {
+            if (!camera.TryGetCullingParameters(out var parameters)) return everything;
+            parameters.cullingOptions &= ~(CullingOptions.ShadowCasters | CullingOptions.NeedsLighting |
+                CullingOptions.NeedsReflectionProbes | CullingOptions.Stereo);
+
+            Matrix4x4 view = camera.worldToCameraMatrix, projection = camera.projectionMatrix;
+            Vector2 min = Vector2.one, max = -Vector2.one;
+            float far = 0f;
+            bool inFront = true;
+            foreach (var decal in m_VisibleDecals)
+            {
+                var bounds = TransformBounds(decal.GetDrawMatrix(), decal.cubeMesh.bounds);
+                bounds.Expand(.5f); // vertex snapping moves surfaces a little
+                for (int i = 0; i < 8; i++)
+                {
+                    var corner = view.MultiplyPoint3x4(bounds.min + Vector3.Scale(bounds.size, new Vector3(i & 1, i >> 1 & 1, i >> 2)));
+                    far = Mathf.Max(far, -corner.z);
+                    if (-corner.z <= camera.nearClipPlane) { inFront = false; continue; }
+                    var seen = projection.MultiplyPoint(corner);
+                    min = Vector2.Min(min, seen);
+                    max = Vector2.Max(max, seen);
+                }
+            }
+
+            // Narrow the view to the part of the screen they cover, unless one reaches behind the camera.
+            if (inFront)
+            {
+                min = Vector2.Max(min - Vector2.one * .02f, -Vector2.one);
+                max = Vector2.Min(max + Vector2.one * .02f, Vector2.one);
+                if (min.x >= max.x || min.y >= max.y) return everything;
+                Vector2 scale = new Vector2(2f / (max.x - min.x), 2f / (max.y - min.y));
+                var crop = Matrix4x4.identity;
+                crop.m00 = scale.x;
+                crop.m11 = scale.y;
+                crop.m03 = -(min.x + max.x) * .5f * scale.x;
+                crop.m13 = -(min.y + max.y) * .5f * scale.y;
+                GeometryUtility.CalculateFrustumPlanes(crop * projection * view, m_DecalFrustum);
+                for (int i = 0; i < 4; i++) parameters.SetCullingPlane(i, m_DecalFrustum[i]);
+            }
+            Vector3 forward = -view.GetRow(2);
+            parameters.SetCullingPlane(5, new Plane(-forward, view.inverse.MultiplyPoint3x4(Vector3.back * far)));
+            return context.Cull(ref parameters);
         }
 
         static Bounds TransformBounds(Transform transform, Bounds localBounds)

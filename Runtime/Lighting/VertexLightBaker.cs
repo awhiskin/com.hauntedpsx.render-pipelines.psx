@@ -63,6 +63,9 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting
         [Tooltip("Add realtime point and spot lights over the bake. Bake again to apply this setting.")]
         public bool receiveLocalLights = true;
 
+        [Tooltip("Leave the probe sun's own light out of meshes and terrain, for a Sun Shadows component to add with live shadows. Its bounced light stays. Terrain's soft light is then smoothed too, as there are no shadow edges in it.")]
+        public bool liveSun;
+
         [Header("Rays")]
         [Tooltip("How far (m) rays start off the surface, so a surface doesn't shadow itself.")]
         [Min(0.001f)] public float rayBias = 0.05f;
@@ -86,7 +89,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting
         [HideInInspector] public Light bakedSun;
 
         [Header("Smoothing")]
-        [Tooltip("Sky and bounce light on meshes are averaged with nearby points (within this many metres) on the same surface: close, facing the same way and in the same plane. This evens out the random spread of their rays; corners and parallel surfaces don't blend. Direct light and shadows aren't smoothed. Points at the same spot facing the same way (seams between meshes) always share one value. Raise it to clean up blotchy walls and floors, lower it if dark corners spread. 0 only welds seams. Terrain isn't smoothed.")]
+        [Tooltip("Sky and bounce light on meshes are averaged with nearby points (within this many metres) on the same surface: close, facing the same way and in the same plane. This evens out the random spread of their rays; corners and parallel surfaces don't blend. Direct light and shadows aren't smoothed. Points at the same spot facing the same way (seams between meshes) always share one value. Raise it to clean up blotchy walls and floors, lower it if dark corners spread. 0 only welds seams. Terrain isn't smoothed, except with Live Sun.")]
         [Min(0f)] public float indirectSmoothing = 2.5f;
 
         [Header("ProBuilder")]

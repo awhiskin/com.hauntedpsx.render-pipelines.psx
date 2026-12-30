@@ -183,6 +183,20 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting.Tests
         }
 
         [Test]
+        public void LiveSunLeavesOutItsOwnLightButKeepsWhatItBounces()
+        {
+            _baker.bounces = 1;
+            _baker.receiveLocalLights = false;
+            var whole = Bake();
+            _baker.liveSun = true;
+            var soft = Bake();
+            int corner = ClosestVertex(_ground, new Vector3(5f, 0f, 5f), Vector3.up), under = ClosestVertex(_box, new Vector3(0f, 1f, 0f), Vector3.down);
+            Assert.AreEqual(LightingOf(whole, _ground)[corner].r - 1f, LightingOf(soft, _ground)[corner].r, 0.02f, "a sun of 1 is left out");
+            Assert.AreEqual(LightingOf(whole, _box)[under].r, LightingOf(soft, _box)[under].r, 0.01f, "what it bounces stays");
+            Assert.Greater(LightingOf(soft, _box)[under].r, 0.02f);
+        }
+
+        [Test]
         public void OpenGroundGetsSunAndSkyWhileTheBoxCastsAShadow()
         {
             var lighting = LightingOf(Bake(), _ground);
@@ -573,6 +587,77 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting.Tests
                 if ((gpu - uv[i]).sqrMagnitude > 1e-6f) stale++;
             }
             return stale;
+        }
+
+        [Test]
+        public void JoinedMeshesKeepTheirShapeAndLightAndComeApartAgain()
+        {
+            var folder = "Assets/LightmapTest_" + System.Guid.NewGuid().ToString("N");
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+            AssetDatabase.CreateFolder("Assets", System.IO.Path.GetFileName(folder));
+            var material = new Material(Shader.Find("PSX/PSXLit"));
+            try
+            {
+                var baker = new GameObject("Map").AddComponent<VertexLightBaker>();
+                baker.bakeLightmaps = true;
+                baker.skySource = VertexLightBaker.SkySource.UnityAmbient;
+                baker.bounces = 0;
+                baker.skyRays = 16;
+                var places = new[] { (new Vector3(1, 0, 1), new Vector3(2, 1, 1)), (new Vector3(4, 0, 2), new Vector3(-1, 3, 1)), (new Vector3(2, 2, 6), new Vector3(1, 1, 5)), (new Vector3(300, 0, 0), Vector3.one) };
+                foreach (var (at, size) in places)
+                {
+                    var cube = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                    cube.transform.SetParent(baker.transform);
+                    cube.transform.SetPositionAndRotation(at, Quaternion.Euler(10, 40, 0));
+                    cube.transform.localScale = size;
+                    cube.GetComponent<MeshRenderer>().sharedMaterial = material;
+                }
+                Assert.IsTrue(EditorSceneManager.SaveScene(scene, folder + "/Test.unity"));
+                VertexLightBakeAssets.Bake(baker);
+
+                // Each corner's place, normal and light, and which way round its triangle goes.
+                List<(Vector3 at, Vector3 normal, float light)> Corners()
+                {
+                    var found = new List<(Vector3, Vector3, float)>();
+                    foreach (var proxy in baker.GetComponentsInChildren<VertexLitProxy>())
+                    {
+                        var mesh = proxy.GetComponent<MeshFilter>().sharedMesh;
+                        var place = proxy.transform.localToWorldMatrix;
+                        var (v, n, uv, t) = (mesh.vertices, mesh.normals, mesh.uv2, mesh.triangles);
+                        for (int i = 0; i < t.Length; i++)
+                        {
+                            int f = i / 3 * 3;
+                            Vector3 a = place.MultiplyPoint3x4(v[t[f]]), b = place.MultiplyPoint3x4(v[t[f + 1]]), c = place.MultiplyPoint3x4(v[t[f + 2]]);
+                            var normal = place.inverse.transpose.MultiplyVector(n[t[i]]).normalized;
+                            // Unity turns a mirrored object's triangles round by itself.
+                            float side = Mathf.Sign(Vector3.Dot(Vector3.Cross(b - a, c - a), normal)) * Mathf.Sign(place.determinant);
+                            Assert.AreEqual(1f, side, "faces outwards");
+                            found.Add((place.MultiplyPoint3x4(v[t[i]]), normal, proxy.Lightmap.GetPixelBilinear(uv[t[i]].x, uv[t[i]].y).r));
+                        }
+                    }
+                    return found;
+                }
+                var before = Corners();
+                Assert.AreEqual(2, LightmapMerge.Merge(baker, 100f), "three near each other and one far away");
+                var after = Corners();
+                Assert.AreEqual(before.Count, after.Count);
+                foreach (var one in before)
+                    Assert.IsTrue(after.Exists(o => (o.at - one.at).sqrMagnitude < 1e-6f && Vector3.Dot(o.normal, one.normal) > 0.999f && Mathf.Abs(o.light - one.light) < 0.003f), $"{one}");
+
+                VertexLightBakeAssets.Bake(baker);
+                Assert.AreEqual(4, baker.GetComponentsInChildren<VertexLitProxy>().Length, "baking again starts from the meshes themselves");
+                LightmapMerge.Merge(baker, 100f);
+                VertexLightBakeAssets.Clear(scene);
+                Assert.IsFalse(baker.transform.Find("Merged"));
+                foreach (var r in baker.GetComponentsInChildren<MeshRenderer>()) Assert.IsTrue(r.enabled, "drawn by itself again");
+            }
+            finally
+            {
+                EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+                Object.DestroyImmediate(material);
+                AssetDatabase.DeleteAsset(folder);
+            }
         }
 
         [Test]
