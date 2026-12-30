@@ -87,13 +87,39 @@ Attach **PSX Water Interactor** to a moving foot or prop. Assign a surface, or e
 
 For projectiles, pass each resolved travel segment to `PSXWater.TraceSplash(from, to, radius)`, ending at the first solid hit. Each crossing emits a narrow jet, drops and an expanding ring using one trail slot, without adding a collider or consuming the large splash budget.
 
-For missiles that detonate on entry, call `PSXWater.TryFindEntry(from, to, out point)` with the nose path clipped to the nearest solid hit. It returns the first downward crossing without emitting spray. Call `PSXWater.BlastSplash(center, radius, obstructionMask)` once per explosion. The plume scales with the blast radius remaining at the surface. The mask is optional and blocks splashes through solid cover. The return value is the largest fraction of the radius reaching past an exposed water surface (zero for no splash, one at the waterline). These queries use the rectangular footprint of each active water mesh.
+For missiles that detonate on entry, call `PSXWater.TryFindEntry(from, to, out point)` with the nose path clipped to the nearest solid hit. It returns the first downward crossing without emitting spray. Call `PSXWater.BlastSplash(center, radius, obstructionMask)` once per explosion. The plume scales with the blast radius remaining at the surface. The mask is optional and blocks splashes through solid cover. The return value is the largest fraction of the radius reaching past an exposed water surface (zero for no splash, one at the waterline). These queries use the rectangular footprint of each active water mesh unless its recipe supplies channel banks.
 
 ### Classic water
 
 Use a subdivided horizontal grid with bounds that include the vertical displacement. Set **Static sky** to the scene skybox and assign the normal sequence and contact masks from Flowing. The Classic shader blends directly with the opaque scene using a depth copy. It skips mirror rendering and screen refraction. Without depth copies it falls back to fixed transmission before applying the viewing angle, glints and foam.
 
 **Swell Height** sets the maximum combined amplitude of three travelling waves. With swells enabled, **Impact Height** limits additional displacement from splashes and projectile or foot rings. Wakes are projected in world space. `PSXWater.HeightAt(point)` evaluates the continuous surface at world XZ. Narrow crests can fall between mesh vertices. The material's two X spans and deck Z settings control shaded water independently of sky intensity. Leave both spans zero for open water.
+
+#### Rivers and falls
+
+Set **Current** on a Classic material in world metres per second. For example, (0, 0, -1.86, 0) carries the ripples toward negative Z. X and Z both zero retain the two original scrolls. The finer layer travels at 76% of the main speed. Current affects texture motion only. Physics, swell heights and impact origins stay in world space.
+
+For a winding channel running along X, enable **Subtract channel Z** and write the world Z centre of each cross-section to UV3.y. This steers texture motion without curving world-space wakes. For gameplay, assign `PSXWater.channelBanks` with pairs of minimum and maximum local Z at equal intervals from the mesh’s minimum to maximum local X. River Road derives these pairs from its terrain at the waterline.
+
+For optional channel darkening, ramp UV3.z linearly from 0 at each bank to 1 in the centre. Set UV3.w to 1 along the channel and fade it to 0 near a waterfall lip and landing. **Channel darkening from UV3.z** controls strength and defaults to 0. **Channel shade width** sets the fraction of the river receiving at least half the centre shade. River Road uses 0.6 strength and 0.5 width. Adjust either slider without rebuilding the mesh. Foam and glints retain their original brightness.
+
+For a soft shoreline, store signed distance to the nearest bank in metres in UV4.x, positive inside the river and negative on land. **Shore fade (m)** controls the width of the opacity transition. Leave it at 0 on meshes without this data. River Road uses 0.30 m and varies the edge slightly with the existing ripples.
+
+For bank foam, bake a weight into UV3.x (`mesh.SetUVs(2, weights)`) on the horizontal grid and set **Foam from UV3.x** to 1. Use 1 at the shoreline fading to 0 over 1.35 metres into the channel. Sample the actual bank contour when building the grid. Use the maximum of this weight and a second patch around each waterfall landing. Leave several vertices across the fade. This mask uses no camera depth and defaults off. **Bank and pool foam strength** defaults to 0.6 and adjusts the blend without changing the mask or impact spray.
+
+#### Classic waterfalls
+
+Drag `Assets/Prefabs/Water/Gentle Fall.prefab` into a scene for the 1.26 m wide, 0.43 m high fall with a 0.32 m reach. Place it outside the static lighting baker hierarchy, after the level bake. Connect it to a pair of Classic surfaces at the corresponding heights. The prefab contains only the vertical effect.
+
+Build a ribbon with `HauntedPSX.RenderPipelines.PSX.Editor.PSXWaterfall.Build(width, height, reach)` in the scene recipe. Save the mesh with the other generated meshes. Use a MeshFilter and MeshRenderer with a **HauntedPSX/Classic Waterfall** material and the Flowing normal sequence. Keep unit scale, place the origin on the pool directly beneath the lip and rotate local +Z downstream. The sheet lands at (0, 0, reach) in local space. The small stream used widths of 0.81 and 1.26 m, drops of 0.32–0.47 m and a reach of 0.32 m.
+
+Add **PSX Waterfall Settings** on each ribbon to tune it independently while sharing a material. Disable the component to use the material settings. The three sliders range from 0 to 2.
+
+- **Speed** scales sheet motion relative to free fall. The gentle setting is 0.56. Zero freezes the sheet without stopping the spray or river current.
+- **Splash** controls the low whitewater bursts. **Mist** controls the slower rising haze. Both default to 1 and can be turned off individually at zero.
+- The three-argument builder allocates 24 splash and 12 mist quads per metre, rounded up. The overload with explicit counts keeps the original `drops` argument for splash quads. A zero count omits that effect entirely. Rebuild older meshes to tighten the spray at the landing. Preserve four-component UV0 and the degenerate quads that expand in the shader.
+
+Keep PSX Water on the receiving horizontal grid only. The curtain, splash and mist share a transparent draw and consume no gameplay impact slots. Use `TrySplash` for individual entries as usual.
 
 ### Planar water
 

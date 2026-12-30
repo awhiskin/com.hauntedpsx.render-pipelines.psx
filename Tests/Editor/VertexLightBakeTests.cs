@@ -232,6 +232,63 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting.Tests
         }
 
         [Test]
+        public void SmoothCutMatchesFilteredLightAcrossRotatedChartsAndLeavesInteriorAlone()
+        {
+            // One physical edge runs vertically on the dark chart, horizontally on the bright one.
+            const int size = 16;
+            var vertices = new[] { Vector3.zero, Vector3.up, Vector3.left, Vector3.up, Vector3.zero, Vector3.right, Vector3.back };
+            var normals = new Vector3[vertices.Length];
+            for (int i = 0; i < normals.Length; i++) normals[i] = Vector3.forward;
+            var uv = new[] { new Vector2(.3f, .2f), new Vector2(.3f, .8f), Vector2.zero,
+                             new Vector2(.9f, .6f), new Vector2(.6f, .6f), Vector2.right, Vector2.one };
+            var pixels = new Color[size * size];
+            for (int i = 0; i < pixels.Length; i++)
+                pixels[i] = i % size < size / 2 ? Color.black : new Color(3, 1, .5f);
+            var original = (Color[])pixels.Clone();
+            var points = new int[pixels.Length];
+            var sampleNormals = new List<Vector3> { Vector3.back, Vector3.forward, Vector3.right };
+            int Stitch(params int[] indices) => LightmapStitching.Apply(vertices, normals, indices, uv, size, pixels,
+                points, sampleNormals, 1);
+
+            Assert.AreEqual(0, Stitch(0, 1, 2, 3, 4, 5), "deep shadow beside a sunlit chart");
+            CollectionAssert.AreEqual(original, pixels);
+
+            for (int i = 0; i < pixels.Length; i++)
+                if (i % size < size / 2) pixels[i] = new Color(1.5f, .75f, .25f);
+            original = (Color[])pixels.Clone();
+            for (int i = 0; i < points.Length; i++) points[i] = i % size < size / 2 ? 0 : 1;
+            Assert.AreEqual(0, Stitch(0, 1, 2, 3, 4, 5), "padding borrowed from a perpendicular wall");
+            System.Array.Clear(points, 0, points.Length);
+            normals[3] = Vector3.right;
+            Assert.AreEqual(0, Stitch(0, 1, 2, 3, 4, 5), "hard at one end");
+            normals[3] = Vector3.forward;
+            Assert.AreEqual(0, Stitch(0, 1, 2, 4, 3, 5), "same winding");
+            Assert.AreEqual(0, Stitch(0, 1, 2, 3, 4, 5, 0, 1, 6), "non-manifold");
+            CollectionAssert.AreEqual(original, pixels);
+            Assert.AreEqual(1, Stitch(0, 1, 2, 3, 4, 5));
+            Assert.AreEqual(original[8 * size + 2], pixels[8 * size + 2]);
+            Assert.AreEqual(original[5 * size + 12], pixels[5 * size + 12]);
+            var map = new Texture2D(size, size, TextureFormat.RGBAFloat, false, true);
+            try
+            {
+                map.SetPixels(pixels);
+                map.Apply();
+                // GetPixelBilinear reads the first texel centre at zero. The GPU places it half a texel in.
+                Vector2 half = Vector2.one * (.5f / size);
+                for (int i = 0; i <= 20; i++)
+                {
+                    var a = Vector2.Lerp(uv[0], uv[1], i / 20f) - half;
+                    var b = Vector2.Lerp(uv[4], uv[3], i / 20f) - half;
+                    var left = map.GetPixelBilinear(a.x, a.y);
+                    var right = map.GetPixelBilinear(b.x, b.y);
+                    Assert.Less(((Vector4)(left - right)).magnitude, .1f);
+                    Assert.That(left.r, Is.InRange(1.6f, 2.9f), "share the correction and preserve HDR");
+                }
+            }
+            finally { Object.DestroyImmediate(map); }
+        }
+
+        [Test]
         public void LightmapsKeepWithinTheirTexelBudget()
         {
             // A 100 m floor: at 8 samples per metre it would need a 1024² map alone.

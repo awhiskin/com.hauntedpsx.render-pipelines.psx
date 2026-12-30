@@ -64,6 +64,8 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting.Editor
             public int vertices;     // all lit points, terrain included
             public long rays;
             public double seconds;
+            public int stitchedEdges;
+            public double stitchSeconds;
             public string skySource;
             public bool preview;
             public bool burst;       // the ray jobs ran Burst-compiled, not as plain C#
@@ -78,6 +80,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting.Editor
             public int skyRays, bounceRays, shadowRays, bounces;
             public float skyIntensity, bounceIntensity, rayBias, maxRayDistance, terrainSampleSpacing;
             public float texelsPerMetre; // zero for vertex colours; the budget may lower it before the meshes are read
+            public bool stitchLightmapSeams;
             public float lightmapBudget; // most lightmap texels; zero: no limit
             public float proBuilderGrid; // 0: ProBuilder meshes aren't cut
             public float smoothing;      // radius (m) sky and bounce light are averaged over; 0: only seams are welded
@@ -90,6 +93,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting.Editor
                     bounces = Mathf.Clamp(b.bounces, 0, 4), skyIntensity = b.skyIntensity, bounceIntensity = b.bounceIntensity,
                     rayBias = b.rayBias, maxRayDistance = b.maxRayDistance, terrainSampleSpacing = Mathf.Max(0.1f, b.terrainSampleSpacing),
                     texelsPerMetre = b.bakeLightmaps ? Mathf.Clamp(b.texelsPerMetre, 1f, 8f) : 0f,
+                    stitchLightmapSeams = b.bakeLightmaps && b.stitchLightmapSeams,
                     lightmapBudget = Mathf.Max(0f, b.lightmapBudget) * 1e6f,
                     proBuilderGrid = b.proBuilderGridSize > 0f ? Mathf.Max(0.25f, b.proBuilderGridSize) : 0f,
                     smoothing = Mathf.Max(0f, b.indirectSmoothing),
@@ -129,7 +133,8 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting.Editor
             public int layer;
             public int offset, count;       // range in the flat point arrays
             public int firstTriangle, triangleCount; // its range of tracer triangles
-            public int[] triangles;         // mesh: world winding, three per tracer triangle
+            public int[] triangles;         // all receiver triangles in world winding
+            public int[] casterOffsets;     // optional tracer triangle -> first receiver index
             public Color[] triangleAlbedo;  // mesh: linear
 
             public Vector3 origin, size;    // terrain: grid of gridSize² points over its area
@@ -338,9 +343,21 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting.Editor
                     var c = ctx.previous[s.offset + i];
                     lighting[i] = new Color(c.x, c.y, c.z, 1f);
                 }
-                if (s.map != null) result.lightmapTexels += (long)s.map.size * s.map.size;
+                if (s.map != null)
+                {
+                    var map = s.map;
+                    result.lightmapTexels += (long)map.size * map.size;
+                    lighting = map.Expand(lighting);
+                    if (ctx.settings.stitchLightmapSeams)
+                    {
+                        long start = Stopwatch.GetTimestamp();
+                        result.stitchedEdges += LightmapStitching.Apply(map.vertices, map.normals, s.triangles,
+                            map.uv, map.size, lighting, map.points, ctx.normalList, s.offset);
+                        result.stitchSeconds += (Stopwatch.GetTimestamp() - start) / (double)Stopwatch.Frequency;
+                    }
+                }
                 if (!ReferenceEquals(s.renderer, null))
-                    result.meshes.Add(new MeshLighting { renderer = s.renderer, source = s.source, lighting = s.map?.Expand(lighting) ?? lighting, lightmapSize = s.map?.size ?? 0, cut = s.cut });
+                    result.meshes.Add(new MeshLighting { renderer = s.renderer, source = s.source, lighting = lighting, lightmapSize = s.map?.size ?? 0, cut = s.cut });
                 else
                     result.terrains.Add(new TerrainLighting { terrain = s.terrain, size = s.gridSize, lighting = lighting });
             }
@@ -366,6 +383,22 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting.Editor
             if (normals) raw.GetNormals(buffer);
             else raw.GetVertices(buffer);
             return buffer.ToArray();
+        }
+
+        static bool[] ExcludedCorners(MeshRenderer renderer, Mesh.MeshData raw)
+        {
+            if (!renderer.TryGetComponent<BakeShadowExclusion>(out var exclusion) || !exclusion.enabled) return null;
+            bool useMask = exclusion.selection == BakeShadowExclusion.Selection.UV3Mask;
+            if (!raw.HasVertexAttribute(useMask ? VertexAttribute.TexCoord2 : VertexAttribute.TexCoord0))
+            {
+                Debug.LogWarning($"[Vertex Lighting] No {(useMask ? "UV3" : "UV0")} on '{renderer.name}'. Ignoring shadow exclusion.", renderer);
+                return null;
+            }
+            using var uv = new NativeArray<Vector2>(raw.vertexCount, Allocator.Temp);
+            raw.GetUVs(useMask ? 2 : 0, uv);
+            var excluded = new bool[raw.vertexCount];
+            for (int i = 0; i < excluded.Length; i++) excluded[i] = exclusion.Contains(uv[i]);
+            return excluded;
         }
 
         static async Task AddMesh(Context ctx, MeshRenderer renderer)
@@ -425,6 +458,8 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting.Editor
             var triangles = new List<int>();
             var albedo = new List<Color>();
             var materials = renderer.sharedMaterials;
+            var excluded = ExcludedCorners(renderer, raw);
+            var casterOffsets = excluded == null ? null : new List<int>();
             for (int sub = 0; sub < mesh.subMeshCount; sub++)
             {
                 if (mesh.GetTopology(sub) != MeshTopology.Triangles) continue;
@@ -432,6 +467,13 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting.Editor
                 raw.GetIndices(idx, sub);
                 var material = materials.Length > 0 ? materials[Mathf.Min(sub, materials.Length - 1)] : null;
                 var a = MaterialAlbedo(ctx, material);
+                // Explicit opt-in for UV0 atlases. Exclusions still take priority.
+                float threshold = material && material.HasProperty("_BakeCutoff") ? material.GetFloat("_BakeCutoff") : 0;
+                var atlas = threshold > 0 && material.HasProperty("_MainTex") &&
+                    raw.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.TexCoord0) ? material.GetTexture("_MainTex") : null;
+                using var coords = atlas ? new NativeArray<Vector2>(raw.vertexCount, Allocator.Temp) : default;
+                var cutout = atlas ? ctx.tracer.Atlas(atlas, threshold) : default;
+                if (atlas) raw.GetUVs(0, coords);
                 for (int t = 0; t + 2 < idx.Length; t += 3)
                 {
                     // A mirrored transform turns the winding inside out; swap two corners so faces still point out.
@@ -439,11 +481,17 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting.Editor
                     triangles.Add(i0);
                     triangles.Add(i1);
                     triangles.Add(i2);
+                    // Rasterize every receiver into UV2. Only casters go into the
+                    // ray hierarchy, including its hit-to-bounce lookup below.
+                    if (excluded != null && excluded[i0] && excluded[i1] && excluded[i2]) continue;
+                    casterOffsets?.Add(triangles.Count - 3);
                     albedo.Add(a);
                     ctx.tracer.AddTriangle(world[i0], world[i1], world[i2]);
+                    if (atlas) ctx.tracer.MaskLastTriangle(cutout, coords[i0], coords[i1], coords[i2]);
                 }
             }
             s.triangles = triangles.ToArray();
+            s.casterOffsets = casterOffsets?.ToArray();
             s.triangleAlbedo = albedo.ToArray();
             s.triangleCount = s.triangleAlbedo.Length;
             if (mapped)
@@ -455,6 +503,11 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting.Editor
                     channel.CopyTo(uv);
                 }
                 s.map = new LightmapLayout(mapSize, uv);
+                if (ctx.settings.stitchLightmapSeams)
+                {
+                    s.map.vertices = vertices;
+                    s.map.normals = normals;
+                }
                 if (ctx.interactive && mapSize >= 256)
                     await ctx.Work(() => s.map.Rasterize(ctx, s, world, normals));
                 else
@@ -583,7 +636,8 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting.Editor
                     for (int t = 0; t < s.triangleCount; t++)
                     {
                         int k = s.firstTriangle + t;
-                        int a = s.triangles[t * 3], b = s.triangles[t * 3 + 1], d = s.triangles[t * 3 + 2];
+                        int first = s.casterOffsets == null ? t * 3 : s.casterOffsets[t];
+                        int a = s.triangles[first], b = s.triangles[first + 1], d = s.triangles[first + 2];
                         if (s.map == null)
                             ctx.triangleVertices[k] = s.offset + new int3(a, b, d);
                         else

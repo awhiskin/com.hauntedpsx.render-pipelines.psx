@@ -114,6 +114,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting.Editor
             public readonly int size;
             public readonly int[] points;
             public readonly Vector2[] uv;
+            public Vector3[] vertices, normals; // local positions and world normals retained only for stitching
 
             public LightmapLayout(int size, Vector2[] uv)
             {

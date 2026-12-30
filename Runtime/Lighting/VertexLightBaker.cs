@@ -29,6 +29,8 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting
         [Header("Mesh output")]
         [Tooltip("Bake a bilinear lightmap for each mesh on a UV2 copy. Off uses vertex colours. Bake again after switching.")]
         public bool bakeLightmaps;
+        [Tooltip("Match filtered lighting across UV2 cuts on smooth mesh edges. Only affects new lightmap bakes.")]
+        public bool stitchLightmapSeams = true;
         [Tooltip("Most lightmap samples per metre, up to 1024 × 1024 per renderer. The budget can lower it. Preview halves this density.")]
         [Range(1, 8)] public float texelsPerMetre = 4f;
         [Tooltip("Most lightmap texels in the scene, in millions; 0: no limit. Bake time and memory follow it. When the meshes would need more at Texels Per Metre, the bake picks the highest density that fits (the log says which). Preview uses a quarter.")]

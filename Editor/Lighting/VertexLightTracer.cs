@@ -29,10 +29,20 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting.Editor
             public int start, count; // leaf: triangles [start, start + count); inner: count == 0, children at start and start + 1
         }
 
+        internal struct Cutout
+        {
+            public float2 uv, ab, ac;
+            public int offset, width, height;
+            public byte threshold;
+        }
+
         /// <summary>The built hierarchy, for jobs: copy it into a job field and trace from Execute.</summary>
         public struct Data
         {
             [ReadOnly] public NativeArray<Node> nodes;
+            [ReadOnly] internal NativeArray<int> cutoutIndex;
+            [ReadOnly] internal NativeArray<Cutout> cutouts;
+            [ReadOnly] internal NativeArray<byte> alpha;
             [ReadOnly] public NativeArray<float3> a, e1, e2; // per stored triangle: first corner and the two edges from it
             [ReadOnly] public NativeArray<int> id;          // stored triangle -> the index AddTriangle returned
 
@@ -84,6 +94,17 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting.Editor
                         if (v < 0f || u + v > 1f) continue;
                         float t = math.dot(edge2, q) * invDet;
                         if (t <= 1e-5f || t >= best) continue;
+                        // Opaque triangles need no UVs. Transparent hits must
+                        // leave the distance unchanged so a farther hit can win.
+                        int slot = id[i] < cutoutIndex.Length ? cutoutIndex[id[i]] : 0;
+                        if (slot != 0)
+                        {
+                            var cut = cutouts[slot - 1];
+                            var uv = math.frac(cut.uv + u * cut.ab + v * cut.ac);
+                            int x = math.min((int)(uv.x * cut.width), cut.width - 1);
+                            int y = math.min((int)(uv.y * cut.height), cut.height - 1);
+                            if (alpha[cut.offset + y * cut.width + x] < cut.threshold) continue;
+                        }
                         found = true;
                         best = t;
                         // Unity's front face normal is cross(e1, e2); the ray meets the front when it runs against it.
@@ -108,6 +129,49 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting.Editor
 
         readonly List<float3> _corners = new List<float3>();
         Data _data;
+        readonly List<int> _cutoutIndex = new List<int>();
+        readonly List<Cutout> _cutouts = new List<Cutout>();
+        readonly List<byte> _alpha = new List<byte>();
+        readonly Dictionary<Texture, int> _offsets = new Dictionary<Texture, int>();
+
+        // Read once per atlas, including textures imported with Read/Write off.
+        internal Cutout Atlas(Texture texture, float threshold)
+        {
+            if (!_offsets.TryGetValue(texture, out int offset))
+            {
+                offset = _alpha.Count;
+                var previous = RenderTexture.active;
+                var rt = RenderTexture.GetTemporary(texture.width, texture.height, 0, RenderTextureFormat.ARGB32);
+                Texture2D pixels = null;
+                try
+                {
+                    Graphics.Blit(texture, rt);
+                    RenderTexture.active = rt;
+                    pixels = new Texture2D(rt.width, rt.height, TextureFormat.RGBA32, false);
+                    pixels.ReadPixels(new Rect(0, 0, rt.width, rt.height), 0, 0, false);
+                    foreach (var pixel in pixels.GetPixels32()) _alpha.Add(pixel.a);
+                    _offsets.Add(texture, offset);
+                }
+                finally
+                {
+                    RenderTexture.active = previous;
+                    RenderTexture.ReleaseTemporary(rt);
+                    if (pixels) UnityEngine.Object.DestroyImmediate(pixels);
+                }
+            }
+            return new Cutout { offset = offset, width = texture.width, height = texture.height,
+                threshold = (byte)Mathf.CeilToInt(255 * Mathf.Clamp01(threshold)) };
+        }
+
+        internal void MaskLastTriangle(Cutout cut, Vector2 a, Vector2 b, Vector2 c)
+        {
+            cut.uv = a;
+            cut.ab = b - a;
+            cut.ac = c - a;
+            _cutouts.Add(cut);
+            while (_cutoutIndex.Count < TriangleCount - 1) _cutoutIndex.Add(0);
+            _cutoutIndex.Add(_cutouts.Count);
+        }
 
         public int TriangleCount => _corners.Count / 3;
 
@@ -190,6 +254,9 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting.Editor
             _data.e1 = new NativeArray<float3>(e1, Allocator.Persistent);
             _data.e2 = new NativeArray<float3>(e2, Allocator.Persistent);
             _data.id = new NativeArray<int>(order, Allocator.Persistent);
+            _data.cutoutIndex = new NativeArray<int>(_cutoutIndex.ToArray(), Allocator.Persistent);
+            _data.cutouts = new NativeArray<Cutout>(_cutouts.ToArray(), Allocator.Persistent);
+            _data.alpha = new NativeArray<byte>(_alpha.ToArray(), Allocator.Persistent);
         }
 
         /// <summary>
@@ -245,6 +312,9 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting.Editor
 
         public void Dispose()
         {
+            if (_data.cutoutIndex.IsCreated) _data.cutoutIndex.Dispose();
+            if (_data.cutouts.IsCreated) _data.cutouts.Dispose();
+            if (_data.alpha.IsCreated) _data.alpha.Dispose();
             if (_data.nodes.IsCreated) _data.nodes.Dispose();
             if (_data.a.IsCreated) _data.a.Dispose();
             if (_data.e1.IsCreated) _data.e1.Dispose();

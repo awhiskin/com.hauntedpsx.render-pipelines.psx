@@ -340,6 +340,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting.Editor
                 Debug.Log(LogPrefix + $"Dynamic probes: {result.probes.DetailedBlocks:N0} detailed blocks, {result.probes.Bytes / 1024f:N1} KiB packed.");
             Debug.Log(LogPrefix + (result.preview ? "Preview: " : "") + $"Baked {result.meshes.Count} meshes and {result.terrains.Count} terrain(s) ({result.vertices:N0} points lit, {result.rays / 1e6:F1}M rays, sky from {result.skySource}) in {result.seconds:F1}s into {path}." +
                       (result.lightmapTexels > 0 ? $" Lightmaps: {result.lightmapTexels / 1e6:F2}M texels at {result.lightmapDensity:F2} per metre (most {baker.texelsPerMetre:0.##}{(baker.lightmapBudget > 0f ? $", budget {baker.lightmapBudget:0.##}M" : "")})." : "") +
+                      (result.stitchSeconds > 0 ? $" Stitched {result.stitchedEdges:N0} edges in {result.stitchSeconds * 1000:F2} ms." : "") +
                       $" Burst: {(result.burst ? "on" : "OFF, running as plain C#")}. Times: {result.timings}." +
                       (changed > 0 ? $" Set {changed} material(s) to vertex colour lighting." : ""));
             if (volumes == 0)

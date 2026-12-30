@@ -106,13 +106,27 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
         internal readonly Vector4[] trails = new Vector4[128];
         internal int TrailCount { get; private set; }
 
+        // Optional bank pairs in local Z, sampled uniformly across the mesh's local X span.
+        [HideInInspector] public Vector2[] channelBanks;
+
         internal bool Contains(Vector3 hit)
         {
             if (!isActiveAndEnabled || !Target || !Target.enabled) return false;
             hit.y = Height;
             var p = transform.InverseTransformPoint(hit);
             var bounds = Target.localBounds;
-            return p.x >= bounds.min.x && p.x <= bounds.max.x && p.z >= bounds.min.z && p.z <= bounds.max.z;
+            if (p.x < bounds.min.x || p.x > bounds.max.x || p.z < bounds.min.z || p.z > bounds.max.z)
+                return false;
+            var banks = BanksAt(bounds, p.x);
+            return p.z >= banks.x && p.z <= banks.y;
+        }
+
+        Vector2 BanksAt(Bounds bounds, float x)
+        {
+            if (channelBanks == null || channelBanks.Length < 2) return new Vector2(bounds.min.z, bounds.max.z);
+            float column = Mathf.InverseLerp(bounds.min.x, bounds.max.x, x) * (channelBanks.Length - 1);
+            int left = Mathf.Min((int)column, channelBanks.Length - 2);
+            return Vector2.Lerp(channelBanks[left], channelBanks[left + 1], column - left);
         }
 
         internal void Trail(Vector3 from, Vector3 to, float radius, float strength, Stamp stamp)
@@ -231,7 +245,8 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                 var local = pool.transform.InverseTransformPoint(center);
                 var bounds = pool.Target.localBounds;
                 local.x = Mathf.Clamp(local.x, bounds.min.x, bounds.max.x);
-                local.z = Mathf.Clamp(local.z, bounds.min.z, bounds.max.z);
+                var banks = pool.BanksAt(bounds, local.x);
+                local.z = Mathf.Clamp(local.z, banks.x, banks.y);
                 var hit = pool.transform.TransformPoint(local);
                 hit.y = pool.HeightAt(hit);
                 float distance = Vector3.Distance(center, hit);
@@ -248,18 +263,15 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
 
                 // A grazing blast displaces less water than one centred on the surface.
                 float reach = radius - distance;
-                if (pool.Contains(hit))
-                {
-                    // A blast displaces water across its radius, independent of the footstep speed cap.
-                    pool.AddImpact(hit, -Mathf.Clamp(reach, 0.12f, 10f));
-                    pool.Trail(hit, hit, Mathf.Min(reach, 4f), reach / radius, Stamp.Ring);
-                    overlap = Mathf.Max(overlap, reach / radius);
-                }
+                // Already clamped in local space. A second transform can round a bank hit outside.
+                pool.AddImpact(hit, -Mathf.Clamp(reach, 0.12f, 10f));
+                pool.Trail(hit, hit, Mathf.Min(reach, 4f), reach / radius, Stamp.Ring);
+                overlap = Mathf.Max(overlap, reach / radius);
             }
             return overlap;
         }
 
-        /// <summary>Emit at a known surface hit, e.g. from a projectile trace. Assumes a rectangular plane.</summary>
+        /// <summary>Emit at a known surface hit, e.g. from a projectile trace.</summary>
         public bool TrySplash(Vector3 hit, float downwardSpeed, float radius)
         {
             if (!Contains(hit) || downwardSpeed <= 0 || radius <= 0) return false;
