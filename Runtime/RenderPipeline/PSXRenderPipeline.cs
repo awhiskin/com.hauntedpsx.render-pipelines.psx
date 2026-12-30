@@ -1606,7 +1606,13 @@ namespace HauntedPSX.RenderPipelines.PSX.Runtime
                 cmd.SetRenderTarget(OpaqueSamples);
                 SetViewport(cmd, color);
             }
-            else BindRasterTarget(cmd, color, depth);
+            else
+            {
+                BindRasterTarget(cmd, color, depth);
+                // The tighter decal cull can pick different terrain patches. Discard their
+                // depth before drawing the full view unless the camera keeps background depth.
+                PushPreMainParameters(camera, cmd);
+            }
             cmd.SetGlobalTexture(PSXShaderIDs._PSXDecalScale, s_DecalTargets[0]);
             cmd.SetGlobalTexture(PSXShaderIDs._PSXDecalOffset, s_DecalTargets[1]);
             cmd.SetGlobalInt(PSXShaderIDs._PSXDecalPass, 2);
