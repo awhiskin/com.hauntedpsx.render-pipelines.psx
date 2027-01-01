@@ -57,6 +57,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting
             Places = Shader.PropertyToID("_SunCopies"), First = Shader.PropertyToID("_SunFirstCopy");
 
         readonly List<Caster> _still = new List<Caster>();
+        readonly Dictionary<MeshRenderer, Caster> _direct = new Dictionary<MeshRenderer, Caster>();
         readonly Dictionary<(Mesh, Material), Copies> _copies = new Dictionary<(Mesh, Material), Copies>();
         readonly List<Matrix4x4> _shown = new List<Matrix4x4>();
         readonly List<(Copies, int, int)> _draws = new List<(Copies, int, int)>();
@@ -72,7 +73,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting
         Vector3 _nearMiddle;
         Mesh _ground;
         CommandBuffer _cmd;
-        bool _again, _nearAgain;
+        bool _again, _redraw, _nearAgain;
 
         /// <summary>Everything drawn under it casts a shadow from now on, wherever it goes and whatever it holds.</summary>
         public static void Add(Transform root)
@@ -88,6 +89,30 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting
         public static void Changed(UnityEngine.SceneManagement.Scene scene)
         {
             foreach (var it in Working) if (it.gameObject.scene == scene) it.Again();
+        }
+
+        /// <summary>Only the mesh on this stationary renderer changed. DrawRenderer reads it again on the next draw.</summary>
+        public static void MeshChanged(MeshRenderer renderer)
+        {
+            var scene = renderer.gameObject.scene;
+            foreach (var it in Working)
+            {
+                if (it.gameObject.scene != scene || it._again) continue;
+                // Instanced copies store the mesh itself. They and any change to the caster list need a full collection.
+                if (it.CanRedraw(renderer)) it._redraw = true;
+                else it.Again();
+            }
+        }
+
+        bool CanRedraw(MeshRenderer renderer)
+        {
+            if (!_direct.TryGetValue(renderer, out var caster) || !renderer.enabled || !renderer.gameObject.activeInHierarchy
+                || renderer.shadowCastingMode == ShadowCastingMode.Off || renderer.bounds != caster.bounds) return false;
+            renderer.GetSharedMaterials(_shared);
+            if (_shared.Count != caster.materials.Length) return false;
+            for (int i = 0; i < _shared.Count; i++)
+                if (Depth(_shared[i]) != caster.materials[i]) return false;
+            return true;
         }
 
         void OnEnable()
@@ -120,6 +145,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting
             _hills = null;
             _depths.Clear();
             _still.Clear();
+            _direct.Clear();
             _copies.Clear();
             _places?.Dispose();
             _places = null;
@@ -184,6 +210,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting
         void Collect()
         {
             _still.Clear();
+            _direct.Clear();
             _copies.Clear();
             _any = false;
             var moving = new HashSet<Transform>();
@@ -198,6 +225,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting
                 {
                     if (!r.enabled || Moves(r.transform) || Copy(r) || !(Make(r) is { } caster)) continue;
                     _still.Add(caster);
+                    _direct.Add(r, caster);
                     Include(caster.bounds);
                 }
             int count = 0;
@@ -299,7 +327,7 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting
 
         void DrawAll()
         {
-            Collect();
+            if (_again) Collect();
             var all = _any ? _all : new Bounds(transform.position, Vector3.one * near);
             var view = From(all.center);
             var seen = Seen(view, all);
@@ -366,8 +394,8 @@ namespace HauntedPSX.RenderPipelines.PSX.Lighting
                 _far.Create(); _nearStill.Create(); _near.Create();
                 _again = true;
             }
-            if (_again) DrawAll();
-            _again = false;
+            if (_again || _redraw) DrawAll();
+            _again = _redraw = false;
             // One camera has the detail. Any other, such as the scene view's, does with the map of everything.
             bool close = Application.isPlaying && camera.cameraType == CameraType.Game && camera.CompareTag("MainCamera");
             if (close) DrawNear(camera);
