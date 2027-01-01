@@ -95,6 +95,8 @@ struct Varyings
     UNITY_VERTEX_INPUT_INSTANCE_ID
 };
 
+float _PSXFirstPersonPass;
+
 Varyings LitPassVertex(Attributes v)
 {
     UNITY_SETUP_INSTANCE_ID(v);
@@ -115,8 +117,17 @@ Varyings LitPassVertex(Attributes v)
     float3 positionWS = TransformObjectToWorld(v.vertex.xyz);
     float3 positionVS = TransformWorldToView(positionWS);
 
-    float4 positionCS = TransformWorldToHClip(positionWS);
-    o.vertex = positionCS;
+    // In the narrow held depth range, rounding clip Z and W separately
+    // can put the glove through the cuff. Project from one camera-relative position.
+    UNITY_BRANCH if (_PSXFirstPersonPass > 0.5)
+    {
+        float3 origin = objectPositionWS - _WorldSpaceCameraPos;
+        float3 relative = origin + mul((float3x3)UNITY_MATRIX_M, v.vertex.xyz);
+        positionVS = mul((float3x3)UNITY_MATRIX_V, relative);
+        o.vertex = mul(UNITY_MATRIX_P, float4(positionVS, 1.0));
+    }
+    else
+        o.vertex = TransformWorldToHClip(positionWS);
 
     float2 uv = ApplyUVAnimationVertex(v.uv, _UVAnimationMode, _UVAnimationParametersFrameLimit, _UVAnimationParameters);
 
